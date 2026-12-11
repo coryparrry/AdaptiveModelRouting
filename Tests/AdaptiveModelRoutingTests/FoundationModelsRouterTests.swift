@@ -78,6 +78,50 @@ final class FoundationModelsRouterTests: XCTestCase {
         return (FoundationModelsRouter(router: core, instructions: "Summarize clearly", options: options, backend: backend), backend, directory)
     }
 
+    /// A foreign schema previews cold without resetting learned outcomes, spending quota or starting generation.
+    func testPreviewScopesIdentityAndPreflight() async throws {
+        let backend = Backend()
+        let budget = RoutingCloudBudget(maximumCalls: 3)
+        let core = AdaptiveRouter(monitorConnection: false, persistence: .memoryOnly, cloudBudget: budget)
+        let router = FoundationModelsRouter(router: core, options: .init(maximumResponseTokens: 512), backend: backend)
+        let rule = RoutingValidator<String>(id: "text", rejectionThreshold: 1) { $0 == "cloud" }
+        _ = try await router.respond(to: "synthetic", validator: rule)
+        let snapshot = core.snapshot()
+        let preview = try await router.preview(for: "synthetic", validator: rule)
+        XCTAssertEqual(preview.decision.reason, .validationHistory)
+        XCTAssertEqual(preview.localInputLimit, 7680)
+        XCTAssertEqual(preview.localInputTokens, 100)
+        XCTAssertEqual(preview.remainingCloudCalls, 2)
+        let typed = try await router.preview(for: "synthetic", generating: Summary.self,
+            validator: .init(id: "text", rejectionThreshold: 1) { _ in XCTFail(); return true })
+        XCTAssertTrue(backend.sawSchema)
+        XCTAssertEqual(typed.decision.reason, .localFirst)
+        let again = try await router.preview(for: "synthetic", validator: rule)
+        XCTAssertEqual(again, preview)
+        XCTAssertEqual(snapshot.profileGeneration, core.snapshot().profileGeneration)
+        XCTAssertEqual(backend.routes, [.onDevice, .cloud])
+        XCTAssertEqual(budget.remainingCalls, 2)
+        XCTAssertFalse(router.isCalibrating)
+    }
+
+    /// Hard policies apply before counting and checking quota, even without a generation request.
+    func testPreviewUsesOnlyPermittedPreflight() async throws {
+        let backend = Backend()
+        let core = AdaptiveRouter(monitorConnection: false, persistence: .memoryOnly)
+        let router = FoundationModelsRouter(router: core, options: .init(), backend: backend)
+        let cloud = try await router.preview(for: "synthetic", policy: .cloudRequired)
+        XCTAssertNil(cloud.localInputTokens)
+        XCTAssertEqual(backend.tokenCalls, 0)
+        XCTAssertEqual(backend.inspectedPolicies, [.cloudRequired])
+        backend.inspectedPolicies = []
+        backend.tokens = 8192
+        let local = try await router.preview(for: "private", policy: .localOnly)
+        XCTAssertEqual(local.blockedStatus, .requiresChunking)
+        XCTAssertNil(local.firstRoute)
+        XCTAssertTrue(backend.inspectedPolicies.allSatisfy { $0 == .localOnly })
+        XCTAssertTrue(backend.routes.isEmpty)
+    }
+
     /// A validator applies to plain and typed answers before they can leave the native adapter.
     func testValidatedTextAndStructuredOutput() async throws {
         let backend = Backend()

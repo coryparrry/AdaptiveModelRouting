@@ -1,0 +1,32 @@
+# Preview a request before generation
+
+Use a preview when an app needs to explain a possible cloud call, warn about a large input or avoid starting a request that cannot run.
+
+```swift
+let router = FoundationModelsRouter(workload: "short-notes")
+let plan = try await router.preview(for: "Summarize the public schedule.", policy: .localOnly)
+
+if plan.blockedStatus == .requiresChunking {
+    print("Split the note before generating.")
+} else if let first = plan.firstRoute {
+    print("Expected provider", first)
+}
+```
+
+For a structured answer, use `preview(for:generating:)` with the same type as the generation request. For a validated answer, pass the same validator. Each Apple preview uses the request deadline, reads permitted readiness and counts the local transcript when appropriate. That work may include invoking your error classifier if tokenization fails. It generates no answer. If you immediately submit the request, the adapter performs preflight again.
+
+## Interpret a plan
+
+| Property | Meaning |
+| --- | --- |
+| `decision` | Preferred provider and reason, including a hard policy even when its provider is unavailable |
+| `firstRoute` | Expected foreground provider, or nil if no operation can start |
+| `blockedStatus` | Whether to split the input or handle unavailability when nothing can start |
+| `localInputTokens`, `localInputLimit` | Count and usable input capacity after the response reserve, when available |
+| `fallbackRoute` | Possible recovery provider if the first attempt fails before publishing output |
+| `calibrationRoute` | Additional provider due for paired calibration even on success |
+| `remainingCloudCalls` | Current shared allowance, if configured |
+
+A provider listed for both recovery and calibration runs at most once. Inference can still fail and late eligibility checks can prevent a planned call. Never use a preview as a privacy boundary. Pass `.localOnly` to the generation call itself when the prompt must remain on device.
+
+For custom providers, `AdaptiveRouter.preview(inputTokens:localContextCapacity:policy:workload:availability:)` is synchronous. Supply the same counts, workload and readiness as your actual call. Repeated previews do not start probes, change the calibration cadence, spend cloud calls, run a validator or replace the active model identity.

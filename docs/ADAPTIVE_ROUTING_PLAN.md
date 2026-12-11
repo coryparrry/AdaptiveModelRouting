@@ -6,7 +6,8 @@ The current latency router can reward unusable output and has no shared ceiling 
 
 1. Give apps a shared, in-memory cloud call budget across workloads, including fallback, paired calibration, streaming and standalone measurement. Charge at dispatch even if inference fails. Make optional cloud calibration an explicit choice on a budget.
 2. Let an app describe an acceptable complete answer with a versioned validator. Start locally when eligible, check both providers, and retry at most once within existing permissions and deadlines. Prefer cloud temporarily after repeated comparable local rejections and observed cloud success. Avoid parallel probes on these calls. Expose evidence and rejection outcomes without returning invalid content.
-3. Provide a runnable offline example, accurate installation instructions, an adoption guide, and compiled external-consumer examples. Keep the Swift package free of third-party dependencies.
+3. Share eligibility and calibration scheduling between execution and an inference-free preview for custom providers and Apple text and structured requests. A preview must respect policy, leave learned identity and cadence intact, and distinguish preference from actual eligibility.
+4. Provide a runnable offline example, accurate installation instructions, an adoption guide, and compiled external-consumer examples. Keep the Swift package free of third-party dependencies.
 
 ## Boundaries and risks
 

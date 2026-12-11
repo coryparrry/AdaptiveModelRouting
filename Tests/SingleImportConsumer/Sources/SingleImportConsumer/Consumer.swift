@@ -39,7 +39,8 @@ public func classify(_ prompt: String, budget: RoutingCloudBudget) async throws 
     let validator = RoutingValidator<String>(id: "inbox-labels-v1") { ["personal", "work", "other"].contains($0) }
     let router = FoundationModelsRouter(workload: "inbox-labels",
         instructions: "Return just one label: personal, work, or other.", cloudBudget: budget)
-    _ = router.router.decision(inputTokens: 80, localCapacity: 4096, validator: validator)
+    let preview = try await router.preview(for: prompt, validator: validator)
+    _ = preview.firstRoute
     let result = try await router.respondDetailed(to: prompt, validator: validator)
     _ = result.decision.validationEvidence?.consecutiveLocalRejections
     return result

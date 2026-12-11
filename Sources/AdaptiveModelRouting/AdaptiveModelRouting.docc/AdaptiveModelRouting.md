@@ -25,6 +25,7 @@ Build with an iOS/macOS 27 SDK. Core APIs support iOS/macOS 26; the Apple adapte
 ### Guides
 - <doc:GettingStarted>
 - <doc:PoliciesAndDeadlines>
+- <doc:PreviewingRequests>
 - <doc:ValidatingAnswers>
 - <doc:CloudBudgets>
 - <doc:StreamingResponses>
@@ -56,6 +57,7 @@ Build with an iOS/macOS 27 SDK. Core APIs support iOS/macOS 26; the Apple adapte
 - ``RoutingRequestError``
 
 ### Explanations and calibration
+- ``RoutingPreview``
 - ``RoutingResult``
 - ``RoutingResultStatus``
 - ``RoutingDecision``

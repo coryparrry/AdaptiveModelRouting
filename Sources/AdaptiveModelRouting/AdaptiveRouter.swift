@@ -151,6 +151,14 @@ public final class AdaptiveRouter {
         workload: RoutingWorkload, availability: RoutingAvailability, validationRule: ValidationRule?
     ) -> RoutingDecision {
         let ready = providerAvailability(availability, now: now)
+        return selection(profile: profile, inputTokens: inputTokens, localCapacity: localCapacity,
+            now: now, policy: policy, workload: workload, ready: ready, validationRule: validationRule)
+    }
+
+    /// Evaluates either the current evidence or a cold profile for a proposed model change.
+    private func selection(profile: PerformanceProfile, inputTokens: Int, localCapacity: Int, now: Date,
+        policy: RoutingPolicy, workload: RoutingWorkload, ready: RoutingAvailability, validationRule: ValidationRule?
+    ) -> RoutingDecision {
         let decision = profile.executionDecision(inputTokens: inputTokens, localCapacity: localCapacity, connection: connection,
             now: now, configuration: configuration, policy: policy, workload: workload, availability: ready,
             lastCloudUse: calibration.lastCloudUse, lastLocalLearning: lastLocalLearning ?? .distantPast,
@@ -162,6 +170,42 @@ public final class AdaptiveRouter {
             return .init(route: .onDevice, reason: .cloudBackoff)
         }
         return decision
+    }
+
+    /// Simulates adapter identity changes without resetting the active workload or cancelling its probes.
+    func preview(inputTokens: Int, localContextCapacity: Int, policy: RoutingPolicy, workload: RoutingWorkload,
+        availability: RoutingAvailability, validationRule: ValidationRule?, calibrationIdentifier: String?
+    ) -> RoutingPreview {
+        let now = Date.now
+        let ready = providerAvailability(availability, now: now)
+            .restricted(to: policy, conserveQuota: configuration.conserveCloudQuota)
+        let changesIdentity = calibrationIdentifier.map { RoutingFingerprint.make([$0]) != identity } ?? false
+        let evidence = changesIdentity ? PerformanceProfile() : profile
+        return plan(profile: evidence, inputTokens: inputTokens, localCapacity: localContextCapacity, now: now,
+            policy: policy, workload: workload, ready: ready, validationRule: validationRule, previewOnly: true)
+    }
+
+    /// Uses the same selection, capacity and probe checks for previews and request admission.
+    private func plan(profile: PerformanceProfile, inputTokens: Int, localCapacity: Int, now: Date,
+        policy: RoutingPolicy, workload: RoutingWorkload, ready: RoutingAvailability,
+        validationRule: ValidationRule?, previewOnly: Bool
+    ) -> RoutingPreview {
+        let decision = selection(profile: profile, inputTokens: inputTokens, localCapacity: localCapacity, now: now,
+            policy: policy, workload: workload, ready: ready, validationRule: validationRule)
+        let other: InferenceRoute = decision.route == .cloud ? .onDevice : .cloud
+        var probe: InferenceRoute?
+        if validationRule == nil, other != .cloud || cloudBudget?.permitsCalibration != false {
+            let required = profile.needsCalibration(inputTokens: inputTokens, localCapacity: localCapacity,
+                connection: connection, now: now, configuration: configuration, policy: policy,
+                workload: workload, availability: ready, decision: decision)
+            if calibration.shouldProbe(required: required, configuration: configuration.calibration,
+                route: other, cloudInterval: configuration.cloudRetryInterval, now: now, previewOnly: previewOnly) {
+                probe = other
+            }
+        }
+        return RoutingPreview(decision: decision, availability: ready, inputTokens: inputTokens,
+            localCapacity: localCapacity, reserve: max(configuration.localResponseReserve, workload.expectedOutputTokens ?? 0),
+            calibrationRoute: probe, remainingCloudCalls: cloudBudget?.remainingCalls)
     }
 
     /// Preserves the original value-only API and native error/cancellation behavior.
@@ -235,8 +279,9 @@ public final class AdaptiveRouter {
         if let calibrationIdentifier { updateCalibrationIdentifier(calibrationIdentifier) }
         let snapshot = snapshot()
         let decisionDate = Date.now
-        let decision = decision(inputTokens: inputTokens, localCapacity: localContextCapacity, now: decisionDate,
-            policy: policy, workload: workload, availability: availability, validationRule: validator?.rule)
+        let request = plan(profile: profile, inputTokens: inputTokens, localCapacity: localContextCapacity, now: decisionDate,
+            policy: policy, workload: workload, ready: availability, validationRule: validator?.rule, previewOnly: false)
+        let decision = request.decision
         if case .paired = configuration.calibration, decision.route == .cloud,
            decision.reason == .insufficientEvidence, decision.localEstimate != nil, decision.cloudEstimate == nil {
             // Consume the successful observation synchronously, including before reentrant observers.
@@ -252,8 +297,7 @@ public final class AdaptiveRouter {
             save()
         }
         onDecision?(decision)
-        let fits = InferenceExecutor.fitsLocal(inputTokens: inputTokens, localCapacity: localContextCapacity,
-            responseReserve: max(configuration.localResponseReserve, workload.expectedOutputTokens ?? 0))
+        let fits = request.fitsLocal
         var classified: [InferenceRoute: Bool] = [:]
         let classify: @MainActor (InferenceRoute, any Error, RoutingRequestContext) -> Bool = { model, error, scope in
             guard (try? scope.checkActive()) != nil else { return false }
@@ -270,17 +314,9 @@ public final class AdaptiveRouter {
             }
             return retry
         }
-        let required = validator == nil ? profile.needsCalibration(inputTokens: inputTokens, localCapacity: localContextCapacity,
-            connection: snapshot.connection, now: .now, configuration: configuration, policy: policy,
-            workload: workload, availability: availability, decision: decision) : nil
         var probe: RoutingProbe<Value>?
         var comparisonID: UUID?
-        let probeRoute: InferenceRoute = decision.route == .cloud ? .onDevice : .cloud
-        if (probeRoute != .cloud || cloudBudget?.permitsCalibration != false),
-           calibration.shouldProbe(required: required, configuration: configuration.calibration,
-            route: probeRoute, cloudInterval: configuration.cloudRetryInterval),
-           case .paired(_, let timeout) = configuration.calibration {
-            let route: InferenceRoute = decision.route == .cloud ? .onDevice : .cloud
+        if let route = request.calibrationRoute, case .paired(_, let timeout) = configuration.calibration {
             let remaining = context.cutoff.map { ContinuousClock.now.duration(to: $0) } ?? timeout
             guard remaining > .zero else { throw RoutingRequestError.deadlineExceeded }
             let pairID = UUID()
