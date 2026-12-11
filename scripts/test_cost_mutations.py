@@ -33,6 +33,17 @@ def mutations() -> list[dict]:
     current_profile = "if snapshot.profileGeneration == profileGeneration && (model == .onDevice || snapshot.generation == generation) {"
     current_connection = "if model == .onDevice || snapshot.generation == generation {"
     return [
+        {"name": "skip-budget-charge", "filter": "CloudBudgetTests.testDispatchProperty",
+         "edits": [(core, "if model == .cloud { try cloudBudget?.consume(calibration: isCalibration) }",
+                    "// deliberately skip charging the cloud dispatch")]},
+        {"name": "revoke-last-paid-probe", "filter": "CloudBudgetTests.testSpentSlotDoesNotCancelAlreadyAdmittedWork",
+         "edits": [(core, "!availability.cloud && cloudBudget?.remainingCalls != 0", "!availability.cloud")]},
+        {"name": "publish-rejected-output", "filter": "ValidationRoutingTests.testAcceptanceProperty",
+         "edits": [(core, "if !accepted { throw RejectedOutput(route: model) }", "// deliberately return rejected output")]},
+        {"name": "promote-after-one-rejection", "filter": "ValidationRoutingTests.testLearningAndRecovery",
+         "edits": [("Sources/AdaptiveModelRouting/RoutingValidator.swift", "rejections >= rule.threshold", "rejections >= 1")]},
+        {"name": "advance-cadence-on-preview", "filter": "RoutingPreviewTests.testPreviewLeavesCadenceUntouched",
+         "edits": [(coordinator, "if !previewOnly { schedule = next }", "schedule = next")]},
         {"name": "restore-cloud-saving-bias", "filter": "PresetsAndDiagnosticsTests.testDefaultChoosesEvenASmallMeasuredAdvantage",
          "edits": [("Sources/AdaptiveModelRouting/RoutingConfiguration.swift",
                     "minimumLocalSavingSeconds: TimeInterval = 0,", "minimumLocalSavingSeconds: TimeInterval = 0.35,")]},
@@ -172,7 +183,7 @@ def main() -> None:
         shutil.copytree(ROOT / directory, workspace / directory,
                         ignore=shutil.ignore_patterns(".build", ".git", "__pycache__"))
     shutil.copy2(ROOT / "Package.swift", workspace / "Package.swift")
-    selected = "CostSafety|CostOwnedStream|FoundationModelsRouterTests|PairedCalibrationTests|PairedStreamingTests|PresetsAndDiagnosticsTests|ProfileControlTests|Quota|RoutingAccuracyTests|RequestControlTests"
+    selected = "RoutingPreviewTests|CloudBudgetTests|ValidationRoutingTests|CostSafety|CostOwnedStream|FoundationModelsRouterTests|PairedCalibrationTests|PairedStreamingTests|PresetsAndDiagnosticsTests|ProfileControlTests|Quota|RoutingAccuracyTests|RequestControlTests"
     results = []
     baseline = run("baseline", selected, workspace, artifacts, args.timeout)
     results.append(baseline)
