@@ -52,6 +52,10 @@ public nonisolated enum RoutingReason: String, Sendable {
     case cloudQuotaConserved
     /// The shared application allowance has no cloud dispatches left.
     case cloudBudgetExhausted
+    /// Check a complete local answer before spending a cloud call.
+    case localFirst
+    /// Repeated local rejections and recent cloud acceptance favor cloud for this request.
+    case validationHistory
 }
 
 /// Describes the original selection; the result's actual route may differ after recovery.
@@ -60,21 +64,25 @@ public nonisolated struct RoutingDecision: Equatable, Sendable {
     public let reason: RoutingReason
     public let localEstimate: RoutingEstimate?
     public let cloudEstimate: RoutingEstimate?
+    /// Present when app-defined checks determine the provider preference.
+    public let validationEvidence: RoutingValidationEvidence?
 
     /// Creates a content-free explanation with optional predictions when enough evidence exists.
     public init(route: InferenceRoute, reason: RoutingReason,
-        localEstimate: RoutingEstimate? = nil, cloudEstimate: RoutingEstimate? = nil) {
+        localEstimate: RoutingEstimate? = nil, cloudEstimate: RoutingEstimate? = nil,
+        validationEvidence: RoutingValidationEvidence? = nil) {
         self.route = route
         self.reason = reason
         self.localEstimate = localEstimate
         self.cloudEstimate = cloudEstimate
+        self.validationEvidence = validationEvidence
     }
 }
 
 /// Timing and disposition for one attempted operation, without prompts, outputs or raw errors.
 public nonisolated struct RoutingAttempt: Equatable, Sendable {
     /// A nil cloud response is unavailable rather than a successful inference.
-    public enum Outcome: String, Sendable { case succeeded, unavailable, failed, cancelled, timedOut }
+    public enum Outcome: String, Sendable { case succeeded, unavailable, failed, cancelled, timedOut, rejected }
     public let route: InferenceRoute
     public let seconds: Double
     public let outcome: Outcome

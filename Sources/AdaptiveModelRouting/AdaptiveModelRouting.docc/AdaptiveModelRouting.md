@@ -25,6 +25,7 @@ Build with an iOS/macOS 27 SDK. Core APIs support iOS/macOS 26; the Apple adapte
 ### Guides
 - <doc:GettingStarted>
 - <doc:PoliciesAndDeadlines>
+- <doc:ValidatingAnswers>
 - <doc:CloudBudgets>
 - <doc:StreamingResponses>
 - <doc:CalibrationAndStorage>
@@ -42,6 +43,9 @@ Build with an iOS/macOS 27 SDK. Core APIs support iOS/macOS 26; the Apple adapte
 - ``RoutingWorkload``
 - ``RoutingAvailability``
 - ``RoutingCloudBudget``
+- ``RoutingValidator``
+- ``RoutingValidationEvidence``
+- ``RoutingValidationError``
 - ``InferenceExecutor``
 - ``InferenceRoute``
 

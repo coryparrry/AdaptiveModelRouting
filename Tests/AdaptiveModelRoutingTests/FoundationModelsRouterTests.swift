@@ -78,6 +78,55 @@ final class FoundationModelsRouterTests: XCTestCase {
         return (FoundationModelsRouter(router: core, instructions: "Summarize clearly", options: options, backend: backend), backend, directory)
     }
 
+    /// A validator applies to plain and typed answers before they can leave the native adapter.
+    func testValidatedTextAndStructuredOutput() async throws {
+        let backend = Backend()
+        let budget = RoutingCloudBudget(maximumCalls: 2)
+        let core = AdaptiveRouter(monitorConnection: false, persistence: .memoryOnly, cloudBudget: budget)
+        let router = FoundationModelsRouter(router: core, options: .init(), backend: backend)
+        let text = RoutingValidator<String>(id: "text") { $0 == "cloud" }
+        let result = try await router.respondDetailed(to: "synthetic", validator: text)
+        XCTAssertEqual(result.value, "cloud")
+        XCTAssertEqual(result.attempts.map(\.outcome), [.rejected, .succeeded])
+        XCTAssertEqual(backend.routes, [.onDevice, .cloud])
+        XCTAssertNil(router.lastCalibrationAttempt)
+
+        let typed = RoutingValidator<Summary>(id: "summary") { $0.text == "typed output" }
+        let summary = try await router.respond(to: "synthetic", generating: Summary.self, validator: typed)
+        XCTAssertEqual(summary.text, "typed output")
+        XCTAssertTrue(backend.sawSchema)
+        XCTAssertEqual(backend.routes, [.onDevice, .cloud, .onDevice])
+        XCTAssertEqual(budget.remainingCalls, 1)
+        do {
+            _ = try await router.respondDetailed(to: "synthetic", generating: Summary.self,
+                validator: .init(id: "invalid") { $0.text.isEmpty })
+            XCTFail("A rejected typed answer must never escape")
+        } catch let error as RoutingValidationError { XCTAssertEqual(error.route, .cloud) }
+        XCTAssertEqual(budget.remainingCalls, 0)
+        XCTAssertEqual(backend.routes, [.onDevice, .cloud, .onDevice, .onDevice, .cloud])
+        XCTAssertTrue(router.profile.failures.isEmpty)
+    }
+
+    /// App validation cannot turn an SDK refusal or a private request into cloud permission.
+    func testValidatedLocalPrivacyAndPermanentError() async throws {
+        let backend = Backend()
+        let core = AdaptiveRouter(monitorConnection: false, persistence: .memoryOnly)
+        let router = FoundationModelsRouter(router: core, options: .init(), backend: backend)
+        let validator = RoutingValidator<String>(id: "text") { _ in false }
+        do {
+            _ = try await router.respond(to: "private", policy: .localOnly, validator: validator)
+            XCTFail()
+        } catch let error as RoutingValidationError { XCTAssertEqual(error.route, .onDevice) }
+        XCTAssertTrue(backend.inspectedPolicies.allSatisfy { $0 == .localOnly })
+        backend.localError = URLError(.badURL)
+        do {
+            _ = try await router.respond(to: "synthetic", validator: validator)
+            XCTFail()
+        } catch let error as URLError { XCTAssertEqual(error.code, .badURL) }
+        XCTAssertEqual(backend.routes, [.onDevice, .onDevice])
+        XCTAssertTrue(router.profile.failures.isEmpty)
+    }
+
     /// A stopped stream consumer cannot release the secondary slot while its SDK producer is still running.
     func testStreamingProbeTimeoutRetainsActualProducerSlot() async throws {
         let backend = Backend()

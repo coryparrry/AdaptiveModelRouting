@@ -32,3 +32,15 @@ public func streamPrivateSummary(_ prompt: String) -> AsyncThrowingStream<Routin
     let router = FoundationModelsRouter(workload: "private-summary", persistence: .memoryOnly)
     return router.stream(to: prompt, policy: .localOnly, deadline: .after(.seconds(10)))
 }
+
+/// Uses the same app validator in the core preview and Apple generation through one import.
+@MainActor
+public func classify(_ prompt: String, budget: RoutingCloudBudget) async throws -> RoutingResult<String> {
+    let validator = RoutingValidator<String>(id: "inbox-labels-v1") { ["personal", "work", "other"].contains($0) }
+    let router = FoundationModelsRouter(workload: "inbox-labels",
+        instructions: "Return just one label: personal, work, or other.", cloudBudget: budget)
+    _ = router.router.decision(inputTokens: 80, localCapacity: 4096, validator: validator)
+    let result = try await router.respondDetailed(to: prompt, validator: validator)
+    _ = result.decision.validationEvidence?.consecutiveLocalRejections
+    return result
+}

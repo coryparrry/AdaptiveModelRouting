@@ -101,32 +101,35 @@ public final class FoundationModelsRouter {
     }
 
     /// Generates plain text or throws a typed no-result error; provider errors remain unchanged.
-    public func respond(to prompt: String, policy: RoutingPolicy = .automatic, deadline: RoutingDeadline? = nil) async throws -> String {
-        let result = try await respondDetailed(to: prompt, policy: policy, deadline: deadline)
+    public func respond(to prompt: String, policy: RoutingPolicy = .automatic, deadline: RoutingDeadline? = nil,
+        validator: RoutingValidator<String>? = nil) async throws -> String {
+        let result = try await respondDetailed(to: prompt, policy: policy, deadline: deadline, validator: validator)
         guard let value = result.value else { throw FoundationModelsAdapterError.noResult(result.status) }
         return value
     }
 
     /// Generates a concrete Generable type with schema-aware local context accounting.
     public func respond<Content: Generable>(to prompt: String, generating: Content.Type,
-        policy: RoutingPolicy = .automatic, deadline: RoutingDeadline? = nil) async throws -> Content {
-        let result = try await respondDetailed(to: prompt, generating: generating, policy: policy, deadline: deadline)
+        policy: RoutingPolicy = .automatic, deadline: RoutingDeadline? = nil,
+        validator: RoutingValidator<Content>? = nil) async throws -> Content {
+        let result = try await respondDetailed(to: prompt, generating: generating, policy: policy, deadline: deadline, validator: validator)
         guard let value = result.value else { throw FoundationModelsAdapterError.noResult(result.status) }
         return value
     }
 
     /// Returns text with selection reason, actual route and content-free attempt timing.
     public func respondDetailed(to prompt: String, policy: RoutingPolicy = .automatic, deadline: RoutingDeadline? = nil,
-        onAttempt: ((RoutingAttempt) -> Void)? = nil) async throws -> RoutingResult<String> {
-        try await execute(prompt: prompt, schema: nil, policy: policy, deadline: deadline, onAttempt: onAttempt) { route, options in
+        validator: RoutingValidator<String>? = nil, onAttempt: ((RoutingAttempt) -> Void)? = nil) async throws -> RoutingResult<String> {
+        try await execute(prompt: prompt, schema: nil, policy: policy, deadline: deadline, validator: validator, onAttempt: onAttempt) { route, options in
             try await self.backend.text(route: route, prompt: prompt, instructions: self.instructions, options: options)
         }
     }
 
     /// Returns typed output with diagnostics, tokenizing the same schema supplied to generation.
     public func respondDetailed<Content: Generable>(to prompt: String, generating: Content.Type,
-        policy: RoutingPolicy = .automatic, deadline: RoutingDeadline? = nil, onAttempt: ((RoutingAttempt) -> Void)? = nil) async throws -> RoutingResult<Content> {
-        try await execute(prompt: prompt, schema: Content.generationSchema, policy: policy, deadline: deadline, onAttempt: onAttempt) { route, options in
+        policy: RoutingPolicy = .automatic, deadline: RoutingDeadline? = nil,
+        validator: RoutingValidator<Content>? = nil, onAttempt: ((RoutingAttempt) -> Void)? = nil) async throws -> RoutingResult<Content> {
+        try await execute(prompt: prompt, schema: Content.generationSchema, policy: policy, deadline: deadline, validator: validator, onAttempt: onAttempt) { route, options in
             try await self.backend.structured(route: route, prompt: prompt, instructions: self.instructions,
                 options: options, generating: generating)
         }
@@ -134,7 +137,7 @@ public final class FoundationModelsRouter {
 
     /// Shares preflight and generation under the same request deadline and profile identity.
     private func execute<Value>(prompt: String, schema: GenerationSchema?, policy: RoutingPolicy,
-        deadline: RoutingDeadline?, onAttempt: ((RoutingAttempt) -> Void)?,
+        deadline: RoutingDeadline?, validator: RoutingValidator<Value>?, onAttempt: ((RoutingAttempt) -> Void)?,
         generate: @escaping @MainActor (InferenceRoute, GenerationOptions) async throws -> Value
     ) async throws -> RoutingResult<Value> {
         try await router.withRequest(deadline: deadline, onAttempt: onAttempt) { context in
@@ -142,7 +145,7 @@ public final class FoundationModelsRouter {
             let result = try await self.router.performDetailed(context: context, inputTokens: prepared.tokens,
                 localContextCapacity: prepared.capacity, policy: policy,
                 workload: .init(expectedOutputTokens: prepared.options.maximumResponseTokens), availability: prepared.availability, calibrationIdentifier: prepared.identity,
-                shouldFallback: { self.shouldFallback($0, $1) },
+                validator: validator, shouldFallback: { self.shouldFallback($0, $1) },
                 cloudPermission: { self.allowsCloud(policy: policy, calibration: $0) },
                 localPermission: { self.backend.availability(for: .localOnly).onDevice },
                 cloud: { _, _ in try await generate(.cloud, prepared.options) },

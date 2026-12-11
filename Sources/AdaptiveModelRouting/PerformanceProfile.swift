@@ -42,6 +42,17 @@ public nonisolated struct PerformanceProfile: Codable, Sendable {
 
     public private(set) var samples: [Sample] = []
     public private(set) var failures: [Failure] = []
+    /// Optional so version-one caches without app validation evidence still decode.
+    private var validation: ValidationHistory?
+
+    /// Keeps semantic verdicts independent of provider health and timing observations.
+    mutating func recordValidation(_ accepted: Bool, model: InferenceRoute, rule: ValidationRule,
+        tokens: Int, workload: RoutingWorkload, now: Date) {
+        guard tokens > 0 else { return }
+        if validation == nil { validation = .init() }
+        validation?.record(accepted, model: model, rule: rule, tokens: tokens, workload: workload, now: now)
+    }
+
     /// Creates an empty history that initially prefers the cloud model.
     public init() {}
 
@@ -69,7 +80,8 @@ public nonisolated struct PerformanceProfile: Codable, Sendable {
     /// Includes owner-managed local learning permission without changing the standalone prediction contract.
     func executionDecision(inputTokens: Int, localCapacity: Int, connection: Connection, now: Date,
         configuration: RoutingConfiguration, policy: RoutingPolicy, workload: RoutingWorkload,
-        availability: RoutingAvailability, lastCloudUse: Date?, lastLocalLearning: Date?
+        availability: RoutingAvailability, lastCloudUse: Date?, lastLocalLearning: Date?,
+        validationRule: ValidationRule? = nil
     ) -> RoutingDecision {
         let availability = availability.restricted(to: policy, conserveQuota: configuration.conserveCloudQuota)
         if policy == .cloudRequired { return .init(route: .cloud, reason: .cloudRequired) }
@@ -93,6 +105,10 @@ public nonisolated struct PerformanceProfile: Codable, Sendable {
             $0.model == .onDevice && now.timeIntervalSince($0.date) >= 0
                 && now.timeIntervalSince($0.date) < configuration.failureBackoff
         }) { return .init(route: .cloud, reason: .localBackoff) }
+        if let validationRule {
+            return (validation ?? .init()).decision(rule: validationRule, tokens: inputTokens,
+                workload: workload, now: now, configuration: configuration)
+        }
         let localSamples = comparable(.onDevice, tokens: inputTokens, workload: workload,
             connection: connection, now: now, configuration: configuration)
         let cloudSamples = comparable(.cloud, tokens: inputTokens, workload: workload,
@@ -282,6 +298,10 @@ public nonisolated struct PerformanceProfile: Codable, Sendable {
         var combined = saved
         for connection in recovery.invalidatedPaths { combined.changedConnection(connection) }
         combined.failures.removeAll(where: recovery.cleared)
+        if let validation {
+            if combined.validation == nil { combined.validation = .init() }
+            combined.validation?.append(validation)
+        }
         combined.samples.append(contentsOf: samples)
         combined.trimSamples(for: .onDevice)
         combined.trimSamples(for: .cloud)

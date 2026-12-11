@@ -395,6 +395,8 @@ public final class DemoModel {
         case .cloudRefresh: "Checking cloud speed again"
         case .localUnavailable: "Local model not ready"
         case .cloudUnavailable: "Cloud model not ready"
+        case .localFirst: "Checking the local answer first"
+        case .validationHistory: "Recent answers passed checks in the cloud"
         case .cloudBudgetExhausted: "Cloud call budget spent"
         case .cloudQuotaConserved: "Preserving cloud quota"
         case .localContextExceeded: "Input exceeds local context"
