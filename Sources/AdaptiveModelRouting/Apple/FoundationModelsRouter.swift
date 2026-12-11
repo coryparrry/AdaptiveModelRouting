@@ -59,10 +59,12 @@ public final class FoundationModelsRouter {
         localModel: SystemLanguageModel? = nil,
         cloudModel: PrivateCloudComputeLanguageModel? = nil,
         modelIdentifier: String? = nil, persistence: RoutingPersistence = .disk,
+        cloudBudget: RoutingCloudBudget? = nil,
         shouldFallback: @escaping (InferenceRoute, any Error) -> Bool = { _, error in isRetryable(error) }
     ) {
         let component = "workload-" + SHA256.hash(data: Data(workload.utf8)).map { String(format: "%02x", $0) }.joined()
-        let router = AdaptiveRouter(directory: cacheRoot.appendingPathComponent(component), configuration: configuration, persistence: persistence)
+        let router = AdaptiveRouter(directory: cacheRoot.appendingPathComponent(component), configuration: configuration,
+            persistence: persistence, cloudBudget: cloudBudget)
         let identity = modelIdentifier ?? (localModel == nil && cloudModel == nil ? "apple-default-models" : UUID().uuidString)
         self.init(router: router, instructions: instructions, options: options,
             backend: AppleFoundationModelsBackend(local: localModel ?? .default, cloud: cloudModel), modelIdentifier: identity, shouldFallback: shouldFallback)
@@ -151,7 +153,11 @@ public final class FoundationModelsRouter {
 
     /// Rechecks current provider/quota eligibility without treating quota protection as a latency score.
     func availability(for policy: RoutingPolicy) -> RoutingAvailability {
-        backend.availability(for: policy).restricted(to: policy, conserveQuota: router.configuration.conserveCloudQuota)
+        if router.cloudBudget?.remainingCalls == 0 {
+            let local = policy != .cloudRequired && backend.availability(for: .localOnly).onDevice
+            return .init(onDevice: local, cloud: false)
+        }
+        return backend.availability(for: policy).restricted(to: policy, conserveQuota: router.configuration.conserveCloudQuota)
     }
 
     /// Checks quota again at the last adapter boundary before an inference operation is created.

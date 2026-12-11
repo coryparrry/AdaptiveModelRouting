@@ -93,6 +93,23 @@ final class PCCQuotaTests: XCTestCase {
         }
     }
 
+    /// An empty allowance suppresses PCC preflight and dispatch for every adapter format.
+    func testExhaustedBudgetSkipsPCCInspection() async throws {
+        for format in 0..<4 {
+            for policy in [RoutingPolicy.automatic, .localOnly, .cloudRequired] {
+                let backend = Backend()
+                let core = AdaptiveRouter(monitorConnection: false, persistence: .memoryOnly,
+                    cloudBudget: .init(maximumCalls: 0))
+                let router = FoundationModelsRouter(router: core, options: .init(), backend: backend)
+                let route = try await invoke(router, format: format, policy: policy)
+                XCTAssertEqual(route, policy == .cloudRequired ? nil : .onDevice)
+                XCTAssertEqual(backend.routes, policy == .cloudRequired ? [] : [.onDevice])
+                XCTAssertTrue(backend.policies.allSatisfy { $0 == .localOnly })
+                XCTAssertEqual(backend.tokenCalls, policy == .cloudRequired ? 0 : 1)
+            }
+        }
+    }
+
     /// An overlapping schema change can retire a local probe without cancelling the original text caller.
     func testSchemaChangeDuringLocalProbePreservesForegroundCloudError() async throws {
         let backend = Backend()

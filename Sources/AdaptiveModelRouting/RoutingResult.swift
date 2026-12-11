@@ -50,6 +50,8 @@ public nonisolated enum RoutingReason: String, Sendable {
     case cloudBackoff, localBackoff, insufficientEvidence, cloudRefresh
     case localUnavailable, cloudUnavailable, localContextExceeded, noAvailableProvider
     case cloudQuotaConserved
+    /// The shared application allowance has no cloud dispatches left.
+    case cloudBudgetExhausted
 }
 
 /// Describes the original selection; the result's actual route may differ after recovery.
