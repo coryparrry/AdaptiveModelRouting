@@ -7,12 +7,15 @@ let package = Package(
     products: [
         .executable(name: "RoutingDemo", targets: ["RoutingDemo"]),
         .executable(name: "RoutingWalkthrough", targets: ["RoutingWalkthrough"]),
+        .executable(name: "RoutingLocalCheck", targets: ["RoutingLocalCheck"]),
     ],
     dependencies: [.package(name: "AdaptiveModelRouting", path: "..")],
     targets: [
         .target(name: "RoutingDemoSupport", dependencies: [.product(name: "AdaptiveModelRouting", package: "AdaptiveModelRouting")]),
         .executableTarget(name: "RoutingDemo", dependencies: ["RoutingDemoSupport"]),
         .executableTarget(name: "RoutingWalkthrough",
+            dependencies: [.product(name: "AdaptiveModelRouting", package: "AdaptiveModelRouting")]),
+        .executableTarget(name: "RoutingLocalCheck",
             dependencies: [.product(name: "AdaptiveModelRouting", package: "AdaptiveModelRouting")]),
         .testTarget(name: "RoutingDemoTests", dependencies: ["RoutingDemoSupport"]),
     ],

@@ -4,6 +4,18 @@
 
 Run `swift run --package-path Demo RoutingWalkthrough` from the repository root on macOS 27+. The [console example](Sources/RoutingWalkthrough/main.swift) prints the decision, attempts, returned label and remaining cloud calls for six requests. It uses synthetic answers and in-memory history. Change the labels, threshold or budget to experiment, and update the expected provider sequences alongside them.
 
+The [second example](Sources/RoutingWalkthrough/ContextReplay.swift) feeds the same synthetic timings to Fastest and Adaptive. For the one-second deadline, only two of six recent local calls fit, while all six cloud calls fit. For chat, the local stream starts 570 ms earlier and finishes 200 ms later. These numbers come from fixed inputs you can edit.
+
+## Check the Mac’s local model
+
+On a supported Mac with Apple Intelligence ready, you can run a separate [live check](Sources/RoutingLocalCheck/RoutingLocalCheck.swift).
+
+```sh
+swift run -c release --package-path Demo RoutingLocalCheck
+```
+
+This makes two on-device requests for a synthetic receipt, one validated answer and one structured stream. It reports the usable input limit, the number of updates and the first and last response times. Both requests use `.localOnly`, a zero-call cloud budget and memory-only storage. The check exits with a failure if the model is unavailable, returns different fields or supplies inconsistent timing evidence. No PCC entitlement is needed. Timings describe one run on your Mac.
+
 ## Interactive sample
 
 A native macOS 27 sample with a simple prompt → Run → response flow. Advanced controls expose routing presets, deadlines, simulated cloud faults, diagnostics and profile storage.
@@ -13,6 +25,8 @@ A native macOS 27 sample with a simple prompt → Run → response flow. Advance
 ```
 
 Launch with an Xcode 27 SDK selected. The default **Simulated / Local only** mode makes no model requests and stores calibration only in memory. The selected preset defaults to Fastest, matching the package. Choose Automatic and expand Advanced to try a cloud failure before output (local fallback), a failure after partial output (no provider switch), or a stalled request (deadline).
+
+To see a decision change, keep **Simulated**, select **Automatic**, expand **Advanced**, then choose **Adaptive** and **Personal hotspot**. Run a short prompt. The device takes priority and the attempt shows first-update and total time. Try **Low Data Mode** or switch back to **Wi-Fi**. These controls affect only the simulated provider. The Apple adapter observes the Mac’s own path.
 
 Windows share the same request. Closing the last window or pressing Cancel stops the request and any background calibration while preserving visible output. Reset selected profile clears calibration and failure backoff. Disk storage is opt-in and saves only routing metadata for the selected demo mode. Each mode remembers its own storage choice across app launches. If you previously used the version with a shared storage toggle, opt in again for each mode you want to save. Existing profiles remain on disk. Provider and policy controls still open in safe Simulated / Local only mode.
 

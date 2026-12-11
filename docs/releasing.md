@@ -28,4 +28,6 @@ After the first public release and a successful anonymous SwiftPM smoke test, su
 
 ## Qualify live Apple inference separately
 
+On a supported Mac, run `swift run -c release --package-path Demo RoutingLocalCheck`. Record the commit, OS, preflight counts and outcome. The check uses a synthetic receipt, validates a complete response and checks the structured stream’s first-update and completion times. It runs locally with a zero-call cloud allowance. Ordinary CI only compiles the executable.
+
 Record live checks against the release SHA. On a supported Mac or physical iPhone with Apple Intelligence ready, a `.localOnly` generation and stream exercise the on-device path. Live PCC requires explicit opt-in, an entitled and signed consuming app, and a connection. Use synthetic prompts and record the requests made and their outcomes. Report any checks that were skipped or unavailable separately from hosted CI.

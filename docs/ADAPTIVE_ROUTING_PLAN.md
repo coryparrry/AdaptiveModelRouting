@@ -78,3 +78,9 @@ Added runtime preset switching for both sample modes, fixture network selection 
 A deadline preference that suppresses a secondary call can prevent the slower lane from ever supplying new timings until the entire profile ages out. Exercise the old, slow provider on both sides of the decision and verify due refresh resumes. Limit deadline and streaming overrides to fresh evidence using the existing prediction half-life. Preserve ordinary weighted estimates, calibration cadence, explicit opt-outs and cost pacing.
 
 Two red runs exposed 31 stale-history assertions and two blocked cold calibration cases. The adaptive window now expires after one prediction half-life (five minutes by default). A known slow foreground lane may still calibrate an unobserved alternative under the original eligibility and pacing rules. All 68 focused tests passed after the fix.
+
+### Reproducible local qualification
+
+The synthetic receipt check succeeded on this Mac with no cloud dispatch. Make the check available as a separate, explicitly invoked macOS executable in Demo so maintainers can repeat it against their own local model. Keep ordinary validation and the offline walkthrough free of live model calls. Require local-only routing, no cloud allowance, memory-only history and a synthetic input. Check structured preflight, a validated answer and a typed stream, and report timings without printing model content. Model availability and output can vary independently of the router.
+
+The Release command `swift run -c release --package-path Demo RoutingLocalCheck` passed on this Mac with the adaptive preset. The local tokenizer counted 148 input tokens and a usable limit of 7,792. The complete answer passed the validator, the typed stream emitted five updates and both reported the expected fields. Only the stream supplied a first-update timing. There were two local operations and zero cloud calls. This is a smoke check on one Mac, not a speed comparison.
