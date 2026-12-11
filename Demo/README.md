@@ -6,6 +6,8 @@ Run `swift run --package-path Demo RoutingWalkthrough` from the repository root 
 
 The [second example](Sources/RoutingWalkthrough/ContextReplay.swift) feeds the same synthetic timings to Fastest and Adaptive. For the one-second deadline, only two of six recent local calls fit, while all six cloud calls fit. For chat, the local stream starts 570 ms earlier and finishes 200 ms later. These numbers come from fixed inputs you can edit.
 
+The final example holds input size and generation limit constant. An expected 16-token label selects local and a 192-token summary selects cloud using different parts of the same synthetic history. With the Apple adapter, call `router.expectingResponseTokens(16)` to supply the equivalent hint.
+
 ## Check the Mac’s local model
 
 On a supported Mac with Apple Intelligence ready, you can run a separate [live check](Sources/RoutingLocalCheck/RoutingLocalCheck.swift).

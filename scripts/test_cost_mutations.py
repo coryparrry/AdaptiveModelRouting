@@ -31,10 +31,20 @@ def mutations() -> list[dict]:
     coordinator = "Sources/AdaptiveModelRouting/CalibrationRuntime.swift"
     factors = "Sources/AdaptiveModelRouting/RoutingFactors.swift"
     runtime = "Sources/AdaptiveModelRouting/RequestRuntime.swift"
+    workload = "Sources/AdaptiveModelRouting/RoutingWorkload.swift"
     matrix = "CostSafetyMatrixTests"
     current_profile = "if snapshot.profileGeneration == profileGeneration && (model == .onDevice || snapshot.generation == generation) {"
     current_connection = "if model == .onDevice || snapshot.generation == generation {"
     return [
+        {"name": "reserve-only-likely-response", "filter": "WorkloadEstimationTests.testRestoredOutputLimitProperty",
+         "edits": [(workload, "max(minimum, expectedOutputTokens ?? 0, maximumResponseTokens ?? 0)",
+                    "max(minimum, expectedOutputTokens ?? 0)")]},
+        {"name": "mix-hinted-and-unhinted-answers", "filter": "WorkloadEstimationTests.testMixedAnswerLengthsRetainBothWinnersAfterReload",
+         "edits": [(workload, "session == otherSession, maximumResponseTokens == other.maximumResponseTokens",
+                    "session == otherSession")]},
+        {"name": "drop-apple-response-hint", "filter": "PCCQuotaTests.testResponseHintsAcrossAppleFormats",
+         "edits": [("Sources/AdaptiveModelRouting/Apple/FoundationModelsRouter.swift",
+                    "expectedResponseTokens: count > 0 ? count : nil", "expectedResponseTokens: nil")]},
         {"name": "allow-costly-wifi", "filter": "CloudNetworkTests.testNetworkDispatchProperty",
          "edits": [(factors, "&& !connection.expensive && !connection.constrained)", ")")]},
         {"name": "inspect-restricted-cloud", "filter": "PCCQuotaTests.testNetworkRestrictionSkipsPCCInspection",
@@ -215,6 +225,7 @@ def main() -> None:
     shutil.copy2(ROOT / "Package.swift", workspace / "Package.swift")
     selected = "RoutingPreviewTests|CloudBudgetTests|ValidationRoutingTests|CostSafety|CostOwnedStream|FoundationModelsRouterTests|PairedCalibrationTests|PairedStreamingTests|PresetsAndDiagnosticsTests|ProfileControlTests|Quota|RoutingAccuracyTests|RequestControlTests"
     selected += "|CloudNetworkTests|AdaptiveConditionsTests|StreamTimingTests|DeadlineRecoveryTests|AdaptiveRefreshTests|RoutingFactorsTests"
+    selected += "|WorkloadEstimationTests"
     results = []
     baseline = run("baseline", selected, workspace, artifacts, args.timeout)
     results.append(baseline)

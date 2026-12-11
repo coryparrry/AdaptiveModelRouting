@@ -32,3 +32,4 @@ try await classify(6, local: "work", cloud: "work", expected: [], policy: .cloud
 precondition(budget.usedCalls == 3 && !router.isCalibrating)
 
 replayRoutingConditions()
+replayAnswerLength()

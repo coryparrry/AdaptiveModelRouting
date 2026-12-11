@@ -52,3 +52,28 @@ func replayRoutingConditions() {
     compare("Serious thermal pressure", uneven, path: wifi, conditions: .init(thermalPressure: true), reason: .thermalPressure)
     compare("Cloud already busy", chat, path: wifi, conditions: .init(cloudBusy: true), reason: .providerBusy)
 }
+
+/// Demonstrates why a reply estimate and a generation limit have different jobs.
+func replayAnswerLength() {
+    let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
+    let wifi = PerformanceProfile.Connection(kind: .wifi)
+    let label = RoutingWorkload(expectedOutputTokens: 16, maximumResponseTokens: 256)
+    let summary = RoutingWorkload(expectedOutputTokens: 192, maximumResponseTokens: 256)
+    var profile = PerformanceProfile()
+    // Record oldest first. An earlier clock reading would invalidate later observations.
+    for step in 1...3 {
+        let date = now.addingTimeInterval(Double(step - 4))
+        for (work, local, cloud) in [(label, 0.4, 0.7), (summary, 3.5, 2.8)] {
+            profile.record(model: .onDevice, tokens: 313, seconds: local, connection: wifi, now: date, workload: work)
+            profile.record(model: .cloud, tokens: 313, seconds: cloud, connection: wifi, now: date, workload: work)
+        }
+        precondition(profile.samples.count == step * 4, "Each round must retain all previous timing pairs.")
+    }
+    print("\nSynthetic replies • same 313 input tokens and 256-token limit")
+    for (name, work, expected) in [("Label", label, InferenceRoute.onDevice), ("Summary", summary, .cloud)] {
+        let decision = profile.decision(inputTokens: 313, localCapacity: 4096, connection: wifi, now: now,
+            configuration: .adaptive, workload: work)
+        precondition(decision.route == expected)
+        print("\(name) | \(work.expectedOutputTokens ?? 0) tokens expected | \(decision.route.rawValue)")
+    }
+}

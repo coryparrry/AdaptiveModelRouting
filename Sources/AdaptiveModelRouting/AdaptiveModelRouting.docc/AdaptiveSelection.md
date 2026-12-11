@@ -45,6 +45,26 @@ Pressure from the network, power mode, heat or active work can defer paired cali
 
 Load covers the router’s own operations, including owned producers that ignore cancellation until they exit. It cannot observe another router’s queue or a detached network service. Use <doc:CloudBudgets> to cap dispatches across routers. Choosing cloud under heat or contention can increase cloud use.
 
+## Estimate the reply length
+
+The input size alone cannot distinguish a short label from a long summary of the same document. When the app knows the likely response size, pass that estimate in tokens.
+
+```swift
+let notes = FoundationModelsRouter(workload: "notes", configuration: .adaptive,
+    options: .init(maximumResponseTokens: 256))
+let brief = notes.expectingResponseTokens(16)
+let detailed = notes.expectingResponseTokens(192)
+let plan = try await brief.preview(for: labelPrompt)
+let label = try await brief.respond(to: labelPrompt)
+let summary = try await detailed.respond(to: summaryPrompt)
+```
+
+The views share their owner’s profile, budget, calibration and network observations. The hint applies only to the view. You can also use it with structured answers, streams and validators. The adapter caps the estimate at the generation limit. A nonpositive hint clears it. Without a hint the adapter uses its original cap-based history.
+
+The core compares estimates within `sizeTolerance` and requires the same explicit generation limit. Timings, deadline misses and validation results from unhinted calls stay separate. Each new size needs enough comparable observations to learn. A bad estimate can lead to a slower choice.
+
+For custom providers, pass `RoutingWorkload(expectedOutputTokens: 16, maximumResponseTokens: 256)` to preview and generation. Local admission reserves at least the full limit and the configured `localResponseReserve`. The custom provider is responsible for enforcing its generation limit. The library stores only numeric size metadata for this feature.
+
 ## Understand the timing evidence
 
 The router starts with each provider’s bounded window of comparable successful calls. Input size, expected response size, session state, age and the cloud connection all affect matching. Deadline and stream preferences require `minimumSamples` recent observations per provider, three by default. They use only observations younger than `predictionHalfLife`, five minutes by default. Earlier samples can still inform the ordinary weighted prediction. This lets a temporarily slow provider qualify for a recheck.

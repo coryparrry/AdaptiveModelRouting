@@ -36,7 +36,7 @@ In Xcode, choose **File → Add Package Dependencies**, enter `https://github.co
 .package(url: "https://github.com/coryparrry/AdaptiveModelRouting.git", .upToNextMinor(from: "0.3.0"))
 ```
 
-[Version 0.3.0](https://github.com/coryparrry/AdaptiveModelRouting/releases/tag/v0.3.0) includes latency routing, hard provider policies, streaming and the Apple adapter. **The adaptive preset, answer validation, cloud budgets, previews and walkthrough are unreleased.** To try them, place this checkout beside your app’s package and use `.package(path: "../AdaptiveModelRouting")` instead of the URL dependency.
+[Version 0.3.0](https://github.com/coryparrry/AdaptiveModelRouting/releases/tag/v0.3.0) includes latency routing, hard provider policies, streaming and the Apple adapter. **The adaptive preset, Apple response estimates, answer validation, cloud budgets, previews and walkthrough are unreleased.** To try them, place this checkout beside your app’s package and use `.package(path: "../AdaptiveModelRouting")` instead of the URL dependency.
 
 ## Make a private request
 
@@ -83,6 +83,18 @@ for try await event in chat.stream(to: prompt, deadline: deadline) {
 The network rule is optional. It blocks new cloud calls until the router observes unrestricted Wi-Fi or Ethernet, including during fallback. Without it, expensive or weak connections are a preference for local work. Use `.localOnly` for private input.
 
 The default remains `.fastest`. Choose individual signals with `RoutingConfiguration(factors: [.deadline, .network])`. Inspect `decision.assessment` for the timing counts, stream medians and conditions behind the choice. [How adaptive routing works](Sources/AdaptiveModelRouting/AdaptiveModelRouting.docc/AdaptiveSelection.md)
+
+## Route by expected reply length
+
+The same document can need a one-word label or a detailed summary. Give each request an estimate so the router learns from similar replies while keeping the full generation limit available.
+
+```swift
+let notes = FoundationModelsRouter(workload: "notes", configuration: .adaptive)
+let label = try await notes.expectingResponseTokens(16).respond(to: labelPrompt)
+let summary = try await notes.expectingResponseTokens(192).respond(to: summaryPrompt)
+```
+
+Both requests share the same router and any configured cloud allowance. The hint affects which past calls count. It never truncates the answer. For custom providers, use `RoutingWorkload(expectedOutputTokens: 16, maximumResponseTokens: 256)` and enforce the limit in the provider.
 
 ## Check the answer before returning it
 

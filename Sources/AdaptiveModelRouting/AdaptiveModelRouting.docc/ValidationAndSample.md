@@ -16,7 +16,7 @@ GitHub Actions runs the same command on the official `xcode-27` macOS image. Its
 
 ## Run the offline walkthrough
 
-Run `swift run --package-path Demo RoutingWalkthrough` for six deterministic requests and five comparisons of Fastest and Adaptive. The program checks the actual provider sequence against the expected calls and previews. It never contacts an inference service.
+Run `swift run --package-path Demo RoutingWalkthrough` for six deterministic requests and five comparisons of Fastest and Adaptive. A final example shows how two likely answer lengths can select different providers for the same input size. The program checks the actual provider sequence against the expected calls and previews. It never contacts an inference service.
 
 ## Run the sample
 

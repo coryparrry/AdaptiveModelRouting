@@ -11,6 +11,7 @@ This contract covers router-dispatched inference operations, including secondary
 | Preview fidelity | Under stable readiness and successful providers, preview matches actual foreground and calibration calls without consuming cadence | RoutingPreviewTests, FoundationModelsRouterTests |
 | Network admission | A restricted or unknown path blocks cloud preflight, dispatch, recovery, calibration and standalone measurement under the strict rule | CloudNetworkTests, PCCQuotaTests |
 | Adaptive selection | Deadlines, network cost, power, heat and occupancy cannot relax a hard constraint. Preset changes retain the calibration mode and budget | RoutingFactorsTests, AdaptiveConditionsTests |
+| Response length | An estimate cannot shrink the response reserve, change SDK generation settings or reset an allowance. Short and long replies keep separate timing evidence | WorkloadEstimationTests, PCCQuotaTests, FoundationModelsRouterTests |
 | Deadline recovery | Only a dispatched first attempt can supply a timeout. Repeated misses can change a later request. Stale evidence releases calibration | DeadlineRecoveryTests, AdaptiveRefreshTests |
 | Stream timing | Compare completed streams only, subtract any completion delay from the first-update saving, and preserve higher priorities | StreamTimingTests, PCCQuotaTests |
 | Default selection | After sufficient comparable observations, select the lowest weighted predicted latency; optional cloud-favoring settings require explicit selection | PresetsAndDiagnosticsTests, CostSafetyLifecycleTests |
@@ -35,6 +36,8 @@ This contract covers router-dispatched inference operations, including secondary
 The validation matrix checks 432 combinations of policy, local readiness, capacity, quota, budget and answer validity. The preview matrix checks 720 combinations against actual provider sequences. Separate tests cover shared allowance contention, expired evidence, persisted verdicts, schema changes and repeated previews. These synthetic checks say nothing about the quality of a particular real model.
 
 The adaptive tests add 216 dispatch scenarios across six connection kinds, four cost and constraint combinations, three policies and three core formats. The Apple fixtures cover all four response formats and network loss while tokenization is suspended. Other tests check 384 hit-count combinations against a strict deadline, 900 combinations of timeout comparability and 512 first-update trade-offs. A real timer test returns while the provider ignores cancellation and verifies that its late answer cannot clear the miss.
+
+The response-length tests check 81 restored combinations around local capacity boundaries. All four Apple formats use the same allowance and full generation cap across different estimates. A separate replay rotates six pairs of rounded historical timings through one profile with illustrative short and long estimates. It verifies matching after reload. These are training examples, so the replay cannot establish future accuracy.
 
 ## Enumerated cases
 
