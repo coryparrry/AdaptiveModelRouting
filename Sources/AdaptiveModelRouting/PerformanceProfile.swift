@@ -46,6 +46,11 @@ public nonisolated struct PerformanceProfile: Codable, Sendable {
     public private(set) var failures: [Failure] = []
     /// Optional so version-one caches without app validation evidence still decode.
     private var validation: ValidationHistory?
+    /// Brief deadline misses never leave memory, even when the rest of the profile goes to disk.
+    var deadlines = DeadlineHistory()
+
+    /// Keeps the existing disk format independent of transient request state.
+    private enum CodingKeys: String, CodingKey { case samples, failures, validation }
 
     /// Rejections can be the only new evidence gathered while a disk cache is locked.
     var hasObservations: Bool { validation != nil || !samples.isEmpty || !failures.isEmpty }
@@ -129,8 +134,11 @@ public nonisolated struct PerformanceProfile: Codable, Sendable {
         let base = latencyDecision(localSamples: localSamples, cloudSamples: cloudSamples,
             inputTokens: inputTokens, workload: workload, connection: connection, now: now,
             configuration: configuration, lastCloudUse: lastCloudUse, lastLocalLearning: lastLocalLearning)
+        let budget = deadline ?? configuration.requestDeadline
+        let timeouts = deadlines.counts(tokens: inputTokens, workload: workload, mode: responseMode,
+            deadline: budget, connection: connection, now: now, configuration: configuration)
         guard let assessment = RoutingAssessment.evaluate(configuration: configuration, conditions: conditions,
-            connection: connection, deadline: deadline ?? configuration.requestDeadline, responseMode: responseMode,
+            connection: connection, deadline: budget, responseMode: responseMode, timeouts: timeouts,
             local: localSamples, cloud: cloudSamples) else { return base }
         let (route, reason) = assessment.preference(configuration: configuration, baseline: base) ?? (base.route, base.reason)
         return .init(route: route, reason: reason, localEstimate: base.localEstimate,
@@ -288,6 +296,7 @@ public nonisolated struct PerformanceProfile: Codable, Sendable {
 
     /// Discards old cloud assumptions when the observed network path changes.
     public mutating func changedConnection(_ connection: Connection) {
+        deadlines.clearCloud()
         samples.removeAll { $0.model == .cloud && $0.connection == connection }
         failures.removeAll { $0.model == .cloud && $0.connection == connection }
     }
@@ -328,6 +337,7 @@ public nonisolated struct PerformanceProfile: Codable, Sendable {
     mutating func restorePrior(_ saved: Self, recovery: CacheRecovery, configuration: RoutingConfiguration) {
         var combined = saved
         for connection in recovery.invalidatedPaths { combined.changedConnection(connection) }
+        combined.deadlines = deadlines
         combined.failures.removeAll(where: recovery.cleared)
         if let validation {
             if combined.validation == nil { combined.validation = .init() }

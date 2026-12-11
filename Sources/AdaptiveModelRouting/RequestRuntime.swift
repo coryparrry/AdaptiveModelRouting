@@ -29,10 +29,12 @@ final class RoutingRequestContext {
     private var active = true
     private var termination: (any Error)?
     private var attempt: (route: InferenceRoute, started: ContinuousClock.Instant)?
+    private var dispatchedAt: ContinuousClock.Instant?
     private let observer: ((RoutingAttempt) -> Void)?
     private let now: () -> ContinuousClock.Instant
     private(set) var attempts: [RoutingAttempt] = []
     private(set) var firstUpdateSeconds: TimeInterval?
+    var onDeadlineOutcome: ((InferenceRoute, DeadlineHistory.Outcome) -> Void)?
     var onAbort: (() -> Void)?
     var onWorkerFinished: (() -> Void)?
 
@@ -72,13 +74,17 @@ final class RoutingRequestContext {
     func begin(_ route: InferenceRoute) throws {
         try checkActive()
         firstUpdateSeconds = nil
+        dispatchedAt = nil
         attempt = (route, now())
     }
+
+    /// Separates the provider's available budget from time spent admitting the attempt.
+    func recordDispatch() { dispatchedAt = now() }
 
     /// Times the first observed provider snapshot, including hidden probes, without retaining content.
     func recordFirstUpdate() {
         guard firstUpdateSeconds == nil, let attempt else { return }
-        firstUpdateSeconds = seconds(since: attempt.started)
+        firstUpdateSeconds = seconds(since: dispatchedAt ?? attempt.started)
     }
 
     /// Drops a fallback wait when its optional worker declined before invoking any provider.
@@ -90,6 +96,13 @@ final class RoutingRequestContext {
         self.attempt = nil
         let event = RoutingAttempt(route: attempt.route, seconds: seconds(since: attempt.started), outcome: outcome,
             firstUpdateSeconds: firstUpdateSeconds)
+        if let onDeadlineOutcome {
+            if outcome == .succeeded {
+                onDeadlineOutcome(attempt.route, .succeeded)
+            } else if outcome == .timedOut, attempts.isEmpty, let dispatchedAt, let cutoff, now() >= cutoff {
+                onDeadlineOutcome(attempt.route, .expired(dispatchedAt.duration(to: cutoff)))
+            }
+        }
         attempts.append(event)
         observer?(event)
     }

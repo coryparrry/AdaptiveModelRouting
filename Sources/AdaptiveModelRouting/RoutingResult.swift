@@ -58,6 +58,8 @@ public nonisolated enum RoutingReason: String, Sendable {
     case validationHistory
     /// Only one provider has a majority of recent successes inside the remaining time.
     case deadlineFit
+    /// Repeated comparable foreground calls on the other provider exhausted their generation deadlines.
+    case recentTimeouts
     /// A constrained, expensive or weak path favors local generation.
     case networkPressure
     /// Serious or critical device heat favors cloud generation.

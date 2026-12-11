@@ -319,6 +319,14 @@ public final class AdaptiveRouter {
         }
         if let calibrationIdentifier { updateCalibrationIdentifier(calibrationIdentifier) }
         let snapshot = snapshot()
+        if validator == nil, configuration.factors.contains(.deadline), inputTokens > 0 {
+            context.onDeadlineOutcome = { [weak self] model, outcome in
+                guard let self, snapshot.profileGeneration == self.profileGeneration,
+                      model == .onDevice || snapshot.generation == self.generation else { return }
+                self.profile.deadlines.record(outcome, model: model, tokens: inputTokens, workload: workload,
+                    mode: responseMode, connection: snapshot.connection, now: .now, tolerance: self.configuration.sizeTolerance)
+            }
+        }
         let decisionDate = Date.now
         let request = plan(profile: profile, inputTokens: inputTokens, localCapacity: localContextCapacity, now: decisionDate,
             policy: policy, workload: workload, ready: availability, validationRule: validator?.rule,
@@ -543,6 +551,7 @@ public final class AdaptiveRouter {
         if disposition != .stale { lastPathUpdate = observedAt }
         if disposition == .applied {
             calibration.cancel()
+            profile.deadlines.clearCloud()
             if discardHistory {
                 profile.changedConnection(value)
                 if case let .awaitingRead(recovery) = cacheAccess { recovery?.invalidate(value) }
@@ -609,6 +618,7 @@ public final class AdaptiveRouter {
                 let trackLoad = configuration.factors.contains(.providerLoad)
                 if trackLoad { activeCalls[model, default: 0] += 1 }
                 defer { if trackLoad { activeCalls[model, default: 0] -= 1 } }
+                if !configuration.factors.isDisjoint(with: [.deadline, .firstUpdate]) { context?.recordDispatch() }
                 return try await operation()
             } onCancel: {
                 slowWatch?.cancel()

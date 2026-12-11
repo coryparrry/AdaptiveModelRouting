@@ -398,6 +398,7 @@ public final class DemoModel {
         case .localFirst: "Checking the local answer first"
         case .validationHistory: "Recent answers passed checks in the cloud"
         case .deadlineFit: "More responses finished within the time left"
+        case .recentTimeouts: "Other model repeatedly timed out"
         case .networkPressure: "Connection is weak or costly"
         case .thermalPressure: "Device is running hot"
         case .providerBusy: "Other model is busy"

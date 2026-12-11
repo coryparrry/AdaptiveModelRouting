@@ -7,7 +7,7 @@ public nonisolated struct RoutingFactors: OptionSet, Sendable {
     /// Combines individual flags without coupling them to a latency preset.
     public init(rawValue: UInt8) { self.rawValue = rawValue }
 
-    /// Prefer the provider with a majority of comparable successes inside the remaining deadline.
+    /// Compare successful completion times and avoid providers with repeated recent deadline misses.
     public static let deadline = Self(rawValue: 1 << 0)
     /// Prefer local inference on expensive, constrained or minimal-quality links.
     public static let network = Self(rawValue: 1 << 1)
@@ -75,6 +75,9 @@ public nonisolated struct RoutingAssessment: Equatable, Sendable {
     public let networkPressure: Bool
     public let localFit: DeadlineFit?
     public let cloudFit: DeadlineFit?
+    /// Recent first-attempt expirations with comparable work and at least a similar time allowance.
+    public let localTimeouts: Int
+    public let cloudTimeouts: Int
     /// Typical first update and completion times from successful comparable streams.
     public let localStream: StreamTiming?
     public let cloudStream: StreamTiming?
@@ -95,7 +98,7 @@ extension RoutingAssessment {
     /// Compares the bounded sample windows without fitting a distribution to small or skewed histories.
     static func evaluate(configuration: RoutingConfiguration, conditions: RoutingConditions,
         connection: PerformanceProfile.Connection, deadline: RoutingDeadline, responseMode: RoutingResponseMode,
-        local: [PerformanceProfile.Sample], cloud: [PerformanceProfile.Sample]) -> Self? {
+        timeouts: DeadlineHistory.Counts, local: [PerformanceProfile.Sample], cloud: [PerformanceProfile.Sample]) -> Self? {
         let factors = configuration.factors
         guard !factors.isEmpty else { return nil }
         let network = factors.contains(.network) && (connection.expensive || connection.constrained || conditions.weakLink)
@@ -109,9 +112,11 @@ extension RoutingAssessment {
         }
         let localFit = fit(local)
         let cloudFit = fit(cloud)
-        let atRisk = localFit?.majority == false || cloudFit?.majority == false
+        let atRisk = localFit?.majority == false || cloudFit?.majority == false ||
+            max(timeouts.local, timeouts.cloud) >= configuration.minimumSamples
         let streaming = factors.contains(.firstUpdate) && responseMode == .streaming
         return .init(conditions: conditions, networkPressure: network, localFit: localFit, cloudFit: cloudFit,
+            localTimeouts: timeouts.local, cloudTimeouts: timeouts.cloud,
             localStream: streaming ? StreamTiming(local, minimum: configuration.minimumSamples) : nil,
             cloudStream: streaming ? StreamTiming(cloud, minimum: configuration.minimumSamples) : nil,
             defersCalibration: network || device || busy || atRisk)
@@ -120,6 +125,11 @@ extension RoutingAssessment {
     /// Apply explicit priorities only after policy, readiness, capacity, backoff and validation.
     func preference(configuration: RoutingConfiguration, baseline: RoutingDecision) -> (InferenceRoute, RoutingReason)? {
         let factors = configuration.factors
+        let localExpired = localTimeouts >= configuration.minimumSamples
+        let cloudExpired = cloudTimeouts >= configuration.minimumSamples
+        if localExpired != cloudExpired {
+            return (localExpired ? .cloud : .onDevice, .recentTimeouts)
+        }
         if let localFit, let cloudFit, localFit.majority != cloudFit.majority {
             return (localFit.majority ? .onDevice : .cloud, .deadlineFit)
         }
