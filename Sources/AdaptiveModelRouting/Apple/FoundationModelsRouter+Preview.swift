@@ -24,7 +24,8 @@ extension FoundationModelsRouter {
             let request = try await self.prepare(prompt: prompt, schema: schema, policy: policy, context: context)
             let preview = self.router.preview(inputTokens: request.tokens, localContextCapacity: request.capacity,
                 policy: policy, workload: .init(expectedOutputTokens: request.options.maximumResponseTokens),
-                availability: request.availability, validationRule: validationRule, calibrationIdentifier: request.identity)
+                availability: request.availability, validationRule: validationRule,
+                calibrationIdentifier: request.identity, deadline: context.remainingDeadline)
             if preview.firstRoute == nil, let error = request.tokenizationError { throw error }
             return preview
         }

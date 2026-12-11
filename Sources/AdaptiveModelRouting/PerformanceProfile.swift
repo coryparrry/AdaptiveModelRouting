@@ -63,30 +63,37 @@ public nonisolated struct PerformanceProfile: Codable, Sendable {
     public func choose(
         inputTokens: Int, localCapacity: Int, connection: Connection, now: Date,
         configuration: RoutingConfiguration = .fastest,
-        policy: RoutingPolicy = .automatic, workload: RoutingWorkload = .init(), lastCloudUse: Date? = nil
+        policy: RoutingPolicy = .automatic, workload: RoutingWorkload = .init(), lastCloudUse: Date? = nil,
+        conditions: RoutingConditions = .init(), deadline: RoutingDeadline? = nil
     ) -> InferenceRoute {
         decision(inputTokens: inputTokens, localCapacity: localCapacity, connection: connection,
-            now: now, configuration: configuration, policy: policy, workload: workload, lastCloudUse: lastCloudUse).route
+            now: now, configuration: configuration, policy: policy, workload: workload, lastCloudUse: lastCloudUse,
+            conditions: conditions, deadline: deadline).route
     }
 
     /// Explains request constraints, availability, health, calibration and predicted-latency decisions.
     public func decision(
         inputTokens: Int, localCapacity: Int, connection: Connection, now: Date,
         configuration: RoutingConfiguration = .fastest, policy: RoutingPolicy = .automatic,
-        workload: RoutingWorkload = .init(), availability: RoutingAvailability = .init(), lastCloudUse: Date? = nil
+        workload: RoutingWorkload = .init(), availability: RoutingAvailability = .init(), lastCloudUse: Date? = nil,
+        conditions: RoutingConditions = .init(), deadline: RoutingDeadline? = nil
     ) -> RoutingDecision {
         executionDecision(inputTokens: inputTokens, localCapacity: localCapacity, connection: connection, now: now,
             configuration: configuration, policy: policy, workload: workload, availability: availability,
-            lastCloudUse: lastCloudUse, lastLocalLearning: nil)
+            lastCloudUse: lastCloudUse, lastLocalLearning: nil, conditions: conditions, deadline: deadline)
     }
 
     /// Includes owner-managed local learning permission without changing the standalone prediction contract.
     func executionDecision(inputTokens: Int, localCapacity: Int, connection: Connection, now: Date,
         configuration: RoutingConfiguration, policy: RoutingPolicy, workload: RoutingWorkload,
         availability: RoutingAvailability, lastCloudUse: Date?, lastLocalLearning: Date?,
-        validationRule: ValidationRule? = nil
+        validationRule: ValidationRule? = nil, conditions: RoutingConditions = .init(),
+        deadline: RoutingDeadline? = nil, pathReady: Bool = true
     ) -> RoutingDecision {
         let availability = availability.restricted(to: policy, conserveQuota: configuration.conserveCloudQuota)
+        if policy != .localOnly, !configuration.cloudNetwork.permits(connection, pathReady: pathReady) {
+            return .init(route: availability.onDevice ? .onDevice : .cloud, reason: .cloudNetworkRestricted)
+        }
         if policy == .cloudRequired { return .init(route: .cloud, reason: .cloudRequired) }
         if policy == .localOnly { return .init(route: .onDevice, reason: .localOnly) }
         if !availability.onDevice && !availability.cloud { return .init(route: .cloud, reason: .noAvailableProvider) }
@@ -116,6 +123,21 @@ public nonisolated struct PerformanceProfile: Codable, Sendable {
             connection: connection, now: now, configuration: configuration)
         let cloudSamples = comparable(.cloud, tokens: inputTokens, workload: workload,
             connection: connection, now: now, configuration: configuration)
+        let base = latencyDecision(localSamples: localSamples, cloudSamples: cloudSamples,
+            inputTokens: inputTokens, workload: workload, connection: connection, now: now,
+            configuration: configuration, lastCloudUse: lastCloudUse, lastLocalLearning: lastLocalLearning)
+        guard let assessment = RoutingAssessment.evaluate(configuration: configuration, conditions: conditions,
+            connection: connection, deadline: deadline ?? configuration.requestDeadline,
+            local: localSamples, cloud: cloudSamples) else { return base }
+        let (route, reason) = assessment.preference(factors: configuration.factors) ?? (base.route, base.reason)
+        return .init(route: route, reason: reason, localEstimate: base.localEstimate,
+            cloudEstimate: base.cloudEstimate, assessment: assessment)
+    }
+
+    /// Preserves latency, learning and refresh behavior when no additional preference applies.
+    private func latencyDecision(localSamples: [Sample], cloudSamples: [Sample], inputTokens: Int,
+        workload: RoutingWorkload, connection: Connection, now: Date, configuration: RoutingConfiguration,
+        lastCloudUse: Date?, lastLocalLearning: Date?) -> RoutingDecision {
         let lastLocal = localSamples.first?.date ?? .distantPast
         if configuration.calibration == .singleProvider,
            (localSamples.count < configuration.minimumSamples
@@ -191,6 +213,7 @@ public nonisolated struct PerformanceProfile: Codable, Sendable {
         availability: RoutingAvailability, decision: RoutingDecision
     ) -> Bool? {
         guard case .paired = configuration.calibration, policy == .automatic,
+              decision.assessment?.defersCalibration != true, configuration.cloudNetwork.permits(connection),
               inputTokens > 0, availability.onDevice, availability.cloud,
               connection.kind != .offline,
               (decision.route == .cloud || availability.permitsCloudCalibration),

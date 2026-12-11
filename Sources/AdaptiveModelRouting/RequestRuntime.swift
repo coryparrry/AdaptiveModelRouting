@@ -48,6 +48,11 @@ final class RoutingRequestContext {
         self.observer = observer
     }
 
+    /// Shares the monotonic budget remaining after preflight with selection and preview.
+    var remainingDeadline: RoutingDeadline {
+        cutoff.map { .after(max(.zero, now().duration(to: $0))) } ?? .unlimited
+    }
+
     /// Rejects late provider results before calibration or stream publication.
     func checkActive() throws {
         try Task.checkCancellation()

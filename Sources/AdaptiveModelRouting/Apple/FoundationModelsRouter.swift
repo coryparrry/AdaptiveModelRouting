@@ -157,7 +157,7 @@ public final class FoundationModelsRouter {
 
     /// Rechecks current provider/quota eligibility without treating quota protection as a latency score.
     func availability(for policy: RoutingPolicy) -> RoutingAvailability {
-        if router.cloudBudget?.remainingCalls == 0 {
+        if !router.allowsCloudOnCurrentNetwork || router.cloudBudget?.remainingCalls == 0 {
             let local = policy != .cloudRequired && backend.availability(for: .localOnly).onDevice
             return .init(onDevice: local, cloud: false)
         }
@@ -175,7 +175,7 @@ public final class FoundationModelsRouter {
         let tokens: Int
         let capacity: Int
         let availability: RoutingAvailability
-        /// Budget-only ineligibility carries no information about an already running PCC request.
+        /// A budget or network restriction carries no information about provider readiness.
         let cloudReadinessObserved: Bool
         let options: GenerationOptions
         let identity: String
@@ -225,7 +225,8 @@ public final class FoundationModelsRouter {
         }
         try context.checkActive()
         return PreparedRequest(tokens: tokens, capacity: availability.onDevice ? backend.localContextCapacity : 0,
-            availability: availability, cloudReadinessObserved: policy != .localOnly && router.cloudBudget?.remainingCalls != 0,
+            availability: availability, cloudReadinessObserved: policy != .localOnly &&
+                router.allowsCloudOnCurrentNetwork && router.cloudBudget?.remainingCalls != 0,
             options: options, identity: identity, tokenizationError: tokenizationError)
     }
 }

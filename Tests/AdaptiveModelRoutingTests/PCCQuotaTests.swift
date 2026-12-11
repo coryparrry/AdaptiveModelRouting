@@ -93,6 +93,53 @@ final class PCCQuotaTests: XCTestCase {
         }
     }
 
+    /// A restricted path keeps PCC untouched during previews and all four adapter formats.
+    func testNetworkRestrictionSkipsPCCInspection() async throws {
+        for format in 0..<4 {
+            for policy in [RoutingPolicy.automatic, .localOnly, .cloudRequired] {
+                let backend = Backend()
+                let core = AdaptiveRouter(monitorConnection: false,
+                    configuration: .init(cloudNetwork: .unrestrictedWiFiOrWired), persistence: .memoryOnly)
+                core.updateConnection(.init(kind: .cellular))
+                let router = FoundationModelsRouter(router: core, options: .init(), backend: backend)
+                let preview = format.isMultiple(of: 2)
+                    ? try await router.preview(for: "synthetic", policy: policy)
+                    : try await router.preview(for: "synthetic", generating: Summary.self, policy: policy)
+                XCTAssertFalse(preview.availability.cloud)
+                XCTAssertNil(preview.calibrationRoute)
+                XCTAssertTrue(backend.routes.isEmpty)
+                let route = try await invoke(router, format: format, policy: policy)
+                XCTAssertEqual(route, policy == .cloudRequired ? nil : .onDevice)
+                XCTAssertEqual(backend.routes, policy == .cloudRequired ? [] : [.onDevice])
+                XCTAssertTrue(backend.policies.allSatisfy { $0 == .localOnly })
+                XCTAssertEqual(backend.tokenCalls, policy == .cloudRequired ? 0 : 2)
+            }
+        }
+    }
+
+    /// Losing Wi-Fi during token counting invalidates the previous permission to generate in the cloud.
+    func testNetworkWithdrawalDuringPreflight() async throws {
+        for format in 0..<4 {
+            let backend = Backend()
+            let gate = ControlledRoutingProvider()
+            backend.tokenProvider = gate
+            defer { gate.release() }
+            let core = AdaptiveRouter(monitorConnection: false,
+                configuration: .init(cloudNetwork: .unrestrictedWiFiOrWired), persistence: .memoryOnly)
+            core.updateConnection(.init(kind: .wifi))
+            let router = FoundationModelsRouter(router: core, options: .init(), backend: backend)
+            let first = Task { try await invoke(router, format: format) }
+            await gate.started.wait()
+            XCTAssertEqual(backend.policies, [.automatic])
+            core.updateConnection(.init(kind: .wifi, expensive: true))
+            gate.release()
+            let route = try await first.value
+            XCTAssertEqual(route, .onDevice)
+            XCTAssertEqual(backend.routes, [.onDevice])
+            XCTAssertTrue(backend.policies.dropFirst().allSatisfy { $0 == .localOnly })
+        }
+    }
+
     /// An empty allowance suppresses PCC preflight and dispatch for every adapter format.
     func testExhaustedBudgetSkipsPCCInspection() async throws {
         for format in 0..<4 {

@@ -46,9 +46,11 @@ public nonisolated struct RoutingPreview: Sendable, Equatable {
 extension AdaptiveRouter {
     /// Inspects provider eligibility, recovery and calibration without spending a call or advancing cadence.
     public func preview(inputTokens: Int, localContextCapacity: Int, policy: RoutingPolicy = .automatic,
-        workload: RoutingWorkload = .init(), availability: RoutingAvailability = .init()) -> RoutingPreview {
+        workload: RoutingWorkload = .init(), availability: RoutingAvailability = .init(),
+        deadline: RoutingDeadline? = nil) -> RoutingPreview {
         preview(inputTokens: inputTokens, localContextCapacity: localContextCapacity, policy: policy,
-            workload: workload, availability: availability, validationRule: nil, calibrationIdentifier: nil)
+            workload: workload, availability: availability, validationRule: nil,
+            calibrationIdentifier: nil, deadline: deadline)
     }
 
     /// Inspects a complete-response request without executing its validator or either provider.

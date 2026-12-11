@@ -56,6 +56,16 @@ public nonisolated enum RoutingReason: String, Sendable {
     case localFirst
     /// Repeated local rejections and recent cloud acceptance favor cloud for this request.
     case validationHistory
+    /// Only one provider has a majority of recent successes inside the remaining time.
+    case deadlineFit
+    /// A constrained, expensive or weak path favors local generation.
+    case networkPressure
+    /// Serious or critical device heat favors cloud generation.
+    case thermalPressure
+    /// The other provider has work in flight on this router.
+    case providerBusy
+    /// The current connection does not meet the configured cloud dispatch requirement.
+    case cloudNetworkRestricted
 }
 
 /// Describes the original selection; the result's actual route may differ after recovery.
@@ -66,16 +76,19 @@ public nonisolated struct RoutingDecision: Equatable, Sendable {
     public let cloudEstimate: RoutingEstimate?
     /// Present when app-defined checks determine the provider preference.
     public let validationEvidence: RoutingValidationEvidence?
+    /// Transient signals considered during automatic selection when both providers were eligible.
+    public let assessment: RoutingAssessment?
 
     /// Creates a content-free explanation with optional predictions when enough evidence exists.
     public init(route: InferenceRoute, reason: RoutingReason,
         localEstimate: RoutingEstimate? = nil, cloudEstimate: RoutingEstimate? = nil,
-        validationEvidence: RoutingValidationEvidence? = nil) {
+        validationEvidence: RoutingValidationEvidence? = nil, assessment: RoutingAssessment? = nil) {
         self.route = route
         self.reason = reason
         self.localEstimate = localEstimate
         self.cloudEstimate = cloudEstimate
         self.validationEvidence = validationEvidence
+        self.assessment = assessment
     }
 }
 

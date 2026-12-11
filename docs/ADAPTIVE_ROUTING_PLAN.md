@@ -40,3 +40,13 @@ Exercise cross-router contention and call counts, policy and quota combinations,
 ### Remaining release work
 
 The current changes are local. Before publication, review the new enum cases and release notes, run the normal staging workflow on the release commit, and qualify signed PCC and physical iPhone behavior independently. The offline results do not measure accuracy, savings or latency for another app's workload.
+
+## Context-aware routing follow-up
+
+Let apps opt into a single adaptive preset or individual factors. Respect network cost and weak links, serious thermal pressure, Low Power Mode, actual in-flight providers and the remaining generation deadline. Compare observed completions for similarly sized requests, with no prompt inspection or extra benchmark traffic. Skip optional calibration under pressure. Keep the existing default and the validated-answer policy intact.
+
+A separate hard network rule can restrict cloud work to known, unrestricted Wi-Fi and wired paths. Recheck permission at dispatch, including fallback, streaming, calibration, measurement and Apple preflight. Fail closed on unknown paths. A path change cannot recall an already dispatched request.
+
+Touch the core policy, execution and diagnostics in Sources/AdaptiveModelRouting, the Apple bridge, demo, tests and adoption guides. Risks include cold evidence, oscillation, spending on a busy device, stale permissions after suspension and contaminating estimates. Keep transient condition signals out of storage. Test the factor priorities, dynamic transitions, exact call counts and deadline outcomes with injected providers, including a replay comparison against the existing preset. Run the offline checks and one independent review against the follow-up diff.
+
+The first checkpoint implements four independent factors plus a strict network gate. The existing presets leave all factors off. The adaptive preset keeps paired learning, with routine refresh every ten eligible requests. Under pressure the router pauses secondary work, including a queued probe overtaken by a power change. Low Power Mode alone makes no assumption about which provider uses less energy. The first 84 focused Swift tests passed, including 384 deadline windows, 216 dispatch cases, in-flight cancellation, budget checks and all four Apple response formats.
