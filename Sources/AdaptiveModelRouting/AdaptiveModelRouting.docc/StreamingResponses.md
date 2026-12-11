@@ -22,6 +22,10 @@ try await task.value
 
 Keep the handle in the view model if the user can stop generation. Call `task.cancel()` from the Cancel action or when the view disappears.
 
+## Prefer an earlier first update
+
+Choose `.adaptive` or enable `factors: [.firstUpdate]`. The router learns the time to the first provider snapshot separately from total completion time. Check `attempt.firstUpdateSeconds` for one operation and `result.decision.assessment` for the medians used to choose a provider. A failed stream can report a first-update duration, but only successful completions train the profile. See <doc:AdaptiveSelection> for the trade-off and <doc:PreviewingRequests> to inspect a stream before it starts.
+
 ## Recovery boundaries
 
 A recoverable failure before the first published snapshot may use the other permitted provider. After the first snapshot is published, errors propagate and visible output is never silently restarted with another model. The failed provider can still receive health backoff.

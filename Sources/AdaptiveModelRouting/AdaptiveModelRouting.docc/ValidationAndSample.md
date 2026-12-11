@@ -16,7 +16,7 @@ GitHub Actions runs the same command on the official `xcode-27` macOS image. Its
 
 ## Run the offline walkthrough
 
-Run `swift run --package-path Demo RoutingWalkthrough` for six deterministic requests. The program checks the actual provider sequence against the expected calls and previews. It never contacts an inference service.
+Run `swift run --package-path Demo RoutingWalkthrough` for six deterministic requests and five comparisons of Fastest and Adaptive. The program checks the actual provider sequence against the expected calls and previews. It never contacts an inference service.
 
 ## Run the sample
 
@@ -24,9 +24,13 @@ Run `swift run --package-path Demo RoutingWalkthrough` for six deterministic req
 swift run --package-path Demo RoutingDemo
 ```
 
-The macOS sample defaults to simulated providers, local-only routing and memory-only calibration. Run, cancel, inspect cumulative output, and expand Advanced to choose presets, deadlines, simulated cloud failures and profile controls. Model-level tests cover recovery before output, failure after partial output, deadline expiry, cancellation and storage reset.
+The macOS sample defaults to simulated providers, local-only routing and memory-only calibration. Choose Automatic, expand Advanced and select Adaptive. Try the simulated personal hotspot to prefer local work. Check the first-update and completion timings on the attempt row. Model-level tests cover simulated path changes, recovery before output, failure after partial output, deadline expiry, cancellation and storage reset.
 
 Apple-model mode uses the device’s model and requires a supported configuration. PCC also requires the consuming app’s managed entitlement and signing.
+
+## Check a local model
+
+On a supported Mac with Apple Intelligence ready, run `swift run -c release --package-path Demo RoutingLocalCheck`. This separate command sends a synthetic receipt to the local model for a validated answer and a typed stream. It checks the values and the time to the first snapshot. It uses memory-only storage, `.localOnly` and a zero-call cloud budget. The standard validation command uses no live inference.
 
 ## On-device qualification, 11 December 2026
 

@@ -29,4 +29,6 @@ For a structured answer, use `preview(for:generating:)` with the same type as th
 
 A provider listed for both recovery and calibration runs at most once. Inference can still fail and late eligibility checks can prevent a planned call. Never use a preview as a privacy boundary. Pass `.localOnly` to the generation call itself when the prompt must remain on device.
 
-For custom providers, `AdaptiveRouter.preview(inputTokens:localContextCapacity:policy:workload:availability:)` is synchronous. Supply the same counts, workload and readiness as your actual call. Repeated previews do not start probes, change the calibration cadence, spend cloud calls, run a validator or replace the active model identity.
+For custom providers, the core preview is synchronous. Supply the same counts, workload, readiness and deadline as your actual call. Repeated previews do not start probes, change the calibration cadence, spend cloud calls, run a validator or replace the active model identity.
+
+Pass `responseMode: .streaming` to preview a stream with the `.firstUpdate` factor. For example, `try await router.preview(for: prompt, responseMode: .streaming)` considers early snapshots. Complete responses use the default `.complete` mode. Inspect `plan.decision.assessment` to see how <doc:AdaptiveSelection> evaluated the available timings and conditions.

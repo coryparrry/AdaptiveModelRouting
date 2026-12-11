@@ -88,3 +88,11 @@ The Release command `swift run -c release --package-path Demo RoutingLocalCheck`
 ### Follow-up verification
 
 The isolated campaign detected 45 of 45 injected faults with successful initial and restored baselines. All 218 selected tests passed on the original source. The tested Swift source and package manifest fingerprint matched the working checkout. Logs and results are in `.build/factors-mutations`.
+
+The first full follow-up ran all 13 stages of `python3 scripts/validate.py --artifacts .build/factors-verification`. Debug and Release each passed 324 package tests. The suite also passed the 39 script tests, 20 demo tests, single-import build, walkthrough, iOS cross-builds and DocC checks. The coverage build exercised 2,771 of 2,966 library lines (93.4%). All 41 local Markdown and DocC targets resolved.
+
+### Expected response length
+
+In an earlier signed app run, six matched timing pairs shared an input size of 313 tokens and an output cap of 256 tokens. The local provider finished first on three short requests and the cloud provider finished first on three long ones. The cap alone could not distinguish these tasks. This small, selected sample motivates a new input. It cannot establish a general speedup.
+
+Allow apps to supply a likely answer length separately from the maximum generation length. Reuse the current workload, allowance, network state and calibration schedule. Match similar estimates for prediction, validation, streaming and deadline recovery, while reserving the full response limit for local preflight and dispatch. Keep existing unhinted behavior and old profiles. Scope changes to RoutingWorkload, the Apple request preparation and entry points, reserve checks, fixtures, demo, external consumer, mutation checks and guides. Verify mixed short and long requests, exact context boundaries, cache compatibility and actual provider call counts. Run the complete offline suite and one independent review on the finished follow-up.

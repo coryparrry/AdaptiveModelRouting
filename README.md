@@ -1,6 +1,6 @@
 # AdaptiveModelRouting
 
-Choose between an on-device model and a cloud model in Swift. Keep private prompts on device, learn which provider is faster, or check an answer before spending a cloud call. Use Apple Foundation Models and Private Cloud Compute (PCC) or bring two Swift closures.
+Choose between an on-device model and a cloud model in Swift. Keep private prompts on device, adapt to deadlines and network conditions, or check an answer before spending a cloud call. Use Apple Foundation Models and Private Cloud Compute (PCC) or bring two Swift closures.
 
 **One import · No third-party dependencies · MIT**
 
@@ -24,7 +24,9 @@ The [example](Demo/Sources/RoutingWalkthrough/main.swift) uses fixed answers to 
 | 5 | The cloud budget is spent. The local label passes | 0 |
 | 6 | Cloud is required. Neither provider runs | 0 |
 
-For an interactive streaming demo, run `swift run --package-path Demo RoutingDemo`. It starts with simulated providers and a local-only policy. [Demo guide](Demo/README.md)
+The walkthrough also replays five synthetic scenarios through `.fastest` and `.adaptive`. Watch the choice change when the deadline tightens, a stream starts earlier, the connection gets expensive, the device gets hot, or another request occupies the cloud provider.
+
+For the interactive sample, run `swift run --package-path Demo RoutingDemo`. It starts with simulated providers and a local-only policy. With Apple Intelligence ready, `swift run -c release --package-path Demo RoutingLocalCheck` runs two real on-device requests on a synthetic receipt with a zero-call cloud budget. [Demo guide](Demo/README.md)
 
 ## Install
 
@@ -34,7 +36,7 @@ In Xcode, choose **File → Add Package Dependencies**, enter `https://github.co
 .package(url: "https://github.com/coryparrry/AdaptiveModelRouting.git", .upToNextMinor(from: "0.3.0"))
 ```
 
-[Version 0.3.0](https://github.com/coryparrry/AdaptiveModelRouting/releases/tag/v0.3.0) includes latency routing, hard provider policies, streaming and the Apple adapter. **Answer validation, cloud budgets, request previews and the walkthrough are unreleased.** To try them, place this checkout beside your app’s package and use `.package(path: "../AdaptiveModelRouting")` instead of the URL dependency.
+[Version 0.3.0](https://github.com/coryparrry/AdaptiveModelRouting/releases/tag/v0.3.0) includes latency routing, hard provider policies, streaming and the Apple adapter. **The adaptive preset, answer validation, cloud budgets, previews and walkthrough are unreleased.** To try them, place this checkout beside your app’s package and use `.package(path: "../AdaptiveModelRouting")` instead of the URL dependency.
 
 ## Make a private request
 
@@ -58,6 +60,29 @@ print(summary)
 | Either model can answer and the prompt may leave the device | `.automatic` (default) |
 
 **Automatic routing can send the same prompt to both providers.** By default the router learns from paired timings. Choose `RoutingConfiguration(calibration: .singleProvider)` to disable secondary calibration. Recovery can still use the other provider. Apple PCC requires your app’s managed entitlement and appropriate signing.
+
+## Adapt to the current request
+
+On this checkout, use `.adaptive` when either model can answer. The router considers the time left after token counting, recent timeouts, network cost and quality, thermal pressure and other work on the same router. For streams, it also compares the time to the first update with the time to finish.
+
+```swift
+let settings = RoutingConfiguration(
+    customizing: .adaptive,
+    calibration: .singleProvider,
+    cloudNetwork: .unrestrictedWiFiOrWired
+)
+let chat = FoundationModelsRouter(workload: "chat", configuration: settings)
+let deadline = RoutingDeadline.after(.seconds(3))
+let plan = try await chat.preview(for: prompt, deadline: deadline, responseMode: .streaming)
+print(plan.firstRoute as Any, plan.decision.reason)
+for try await event in chat.stream(to: prompt, deadline: deadline) {
+    if case .update(let text, _) = event { print(text) }
+}
+```
+
+The network rule is optional. It blocks new cloud calls until the router observes unrestricted Wi-Fi or Ethernet, including during fallback. Without it, expensive or weak connections are a preference for local work. Use `.localOnly` for private input.
+
+The default remains `.fastest`. Choose individual signals with `RoutingConfiguration(factors: [.deadline, .network])`. Inspect `decision.assessment` for the timing counts, stream medians and conditions behind the choice. [How adaptive routing works](Sources/AdaptiveModelRouting/AdaptiveModelRouting.docc/AdaptiveSelection.md)
 
 ## Check the answer before returning it
 
@@ -138,9 +163,9 @@ Retain the task and call `streamTask.cancel()` on cancellation. The default 60-s
 
 ## Storage and migration
 
-The router stores bounded timing and health metadata locally. Validated calls also store verdicts and a digest of the rule identifier. The router saves no prompts or answers. Use `persistence: .memoryOnly` to disable disk storage for a new owner. [Calibration and storage](Sources/AdaptiveModelRouting/AdaptiveModelRouting.docc/CalibrationAndStorage.md) · [Separate opt-in usage reporting](Telemetry/README.md)
+The router stores bounded timing and health metadata locally, including first-update times when enabled. Validated calls also store verdicts and a digest of the rule identifier. Recent deadline misses, link quality, temperature, power mode and active calls stay in memory. The router saves no prompts or answers. Use `persistence: .memoryOnly` to disable disk storage for a new owner. [Calibration and storage](Sources/AdaptiveModelRouting/AdaptiveModelRouting.docc/CalibrationAndStorage.md) · [Separate opt-in usage reporting](Telemetry/README.md)
 
-**From 0.3.0 to this checkout** — Existing calls retain their default latency policy. Exhaustive switches need the new `RoutingReason` cases `.localFirst`, `.validationHistory`, `.cloudBudgetExhausted` and the `RoutingAttempt.Outcome.rejected` case. Wrappers that store method references may need to forward the new defaulted parameters.
+**From 0.3.0 to this checkout** — Existing calls retain their default latency policy. Handle `RoutingAttempt.Outcome.rejected` and the new `RoutingReason` cases in exhaustive switches. These are `.localFirst`, `.validationHistory`, `.cloudBudgetExhausted`, `.cloudNetworkRestricted`, `.deadlineFit`, `.recentTimeouts`, `.networkPressure`, `.thermalPressure`, `.providerBusy` and `.firstUpdate`. Wrappers that store method references may need to forward the new defaulted parameters.
 
 **From 0.1.0** — Automatic routing now uses paired calibration, a 60-second request deadline and a per-app cache directory. Select `.singleProvider` to keep one-provider exploration. Provider closures are escaping and main-actor isolated.
 
