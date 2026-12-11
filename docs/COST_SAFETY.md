@@ -9,6 +9,10 @@ This contract covers router-dispatched inference operations, including secondary
 | Cloud allowance | Shared budget and optional sublimit apply across all dispatch paths. Spent slots do not revoke admitted work | CloudBudgetTests, PCCQuotaTests |
 | Validated requests | Complete output must pass the app check. No shadow work or duplicate inference. Rejecting content never implies a transport failure | ValidationRoutingTests, FoundationModelsRouterTests |
 | Preview fidelity | Under stable readiness and successful providers, preview matches actual foreground and calibration calls without consuming cadence | RoutingPreviewTests, FoundationModelsRouterTests |
+| Network admission | A restricted or unknown path blocks cloud preflight, dispatch, recovery, calibration and standalone measurement under the strict rule | CloudNetworkTests, PCCQuotaTests |
+| Adaptive selection | Deadlines, network cost, power, heat and occupancy cannot relax a hard constraint. Preset changes retain the calibration mode and budget | RoutingFactorsTests, AdaptiveConditionsTests |
+| Deadline recovery | Only a dispatched first attempt can supply a timeout. Repeated misses can change a later request. Stale evidence releases calibration | DeadlineRecoveryTests, AdaptiveRefreshTests |
+| Stream timing | Compare completed streams only, subtract any completion delay from the first-update saving, and preserve higher priorities | StreamTimingTests, PCCQuotaTests |
 | Default selection | After sufficient comparable observations, select the lowest weighted predicted latency; optional cloud-favoring settings require explicit selection | PresetsAndDiagnosticsTests, CostSafetyLifecycleTests |
 | Hard privacy | Local-only requests never dispatch cloud, including preflight, calibration, errors and streaming | Core dispatch matrices, Apple adapter matrix |
 | Required cloud | Cloud-required requests never dispatch local or local tokenization | Core dispatch matrices, Apple adapter matrix |
@@ -29,6 +33,8 @@ This contract covers router-dispatched inference operations, including secondary
 ## Additional checks for app controls
 
 The validation matrix checks 432 combinations of policy, local readiness, capacity, quota, budget and answer validity. The preview matrix checks 720 combinations against actual provider sequences. Separate tests cover shared allowance contention, expired evidence, persisted verdicts, schema changes and repeated previews. These synthetic checks say nothing about the quality of a particular real model.
+
+The adaptive tests add 216 dispatch scenarios across six connection kinds, four cost and constraint combinations, three policies and three core formats. The Apple fixtures cover all four response formats and network loss while tokenization is suspended. Other tests check 384 hit-count combinations against a strict deadline, 900 combinations of timeout comparability and 512 first-update trade-offs. A real timer test returns while the provider ignores cancellation and verifies that its late answer cannot clear the miss.
 
 ## Enumerated cases
 
@@ -51,6 +57,8 @@ python3 scripts/test_cost_mutations.py
 ```
 
 The runner creates a fresh isolated copy of current uncommitted source/test inputs. It runs a baseline, applies one deliberately broken guard at a time, executes its relevant tests, restores exact source bytes, and finishes with a restored baseline. Each step records a log and checkpoint. A compile error or timeout is not counted as a detected behavioral fault. Survival or invalid execution fails the campaign.
+
+Adaptive faults include inspecting PCC on a prohibited path, dispatching over expensive Wi-Fi, enabling pairing after a preset switch, ignoring a busy cloud lane, probing under pressure, rewarding a longer wait and incorrectly blaming a provider before dispatch. The checks also cover longer time budgets and stale timing evidence.
 
 Mutations cover uncharged calls, revoking an admitted probe, publishing rejected answers, premature cloud promotion, preview cadence changes, restored cloud bias, privacy/cloud-required escape, readiness/capacity escape, duplicate generation, quota-pressure eligibility, persisted failed-use cooldowns, final foreground/secondary quota checks, promoted foreground recovery, age-weighted adaptation, stable timestamp ties, ignored single-provider opt-out, premature/late probe cadence, worker/stream ownership release, parent cancellation, partial-output fallback and stale profile training. Results are specific to the recorded source snapshot and selected mutations; they are not an exhaustive mutation score for all code.
 

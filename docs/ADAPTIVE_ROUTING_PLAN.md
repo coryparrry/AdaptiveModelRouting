@@ -84,3 +84,7 @@ Two red runs exposed 31 stale-history assertions and two blocked cold calibratio
 The synthetic receipt check succeeded on this Mac with no cloud dispatch. Make the check available as a separate, explicitly invoked macOS executable in Demo so maintainers can repeat it against their own local model. Keep ordinary validation and the offline walkthrough free of live model calls. Require local-only routing, no cloud allowance, memory-only history and a synthetic input. Check structured preflight, a validated answer and a typed stream, and report timings without printing model content. Model availability and output can vary independently of the router.
 
 The Release command `swift run -c release --package-path Demo RoutingLocalCheck` passed on this Mac with the adaptive preset. The local tokenizer counted 148 input tokens and a usable limit of 7,792. The complete answer passed the validator, the typed stream emitted five updates and both reported the expected fields. Only the stream supplied a first-update timing. There were two local operations and zero cloud calls. This is a smoke check on one Mac, not a speed comparison.
+
+### Follow-up verification
+
+The isolated campaign detected 45 of 45 injected faults with successful initial and restored baselines. All 218 selected tests passed on the original source. The tested Swift source and package manifest fingerprint matched the working checkout. Logs and results are in `.build/factors-mutations`.

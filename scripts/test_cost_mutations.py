@@ -29,10 +29,36 @@ def mutations() -> list[dict]:
     executor = "Sources/AdaptiveModelRouting/InferenceExecutor.swift"
     profile = "Sources/AdaptiveModelRouting/PerformanceProfile.swift"
     coordinator = "Sources/AdaptiveModelRouting/CalibrationRuntime.swift"
+    factors = "Sources/AdaptiveModelRouting/RoutingFactors.swift"
+    runtime = "Sources/AdaptiveModelRouting/RequestRuntime.swift"
     matrix = "CostSafetyMatrixTests"
     current_profile = "if snapshot.profileGeneration == profileGeneration && (model == .onDevice || snapshot.generation == generation) {"
     current_connection = "if model == .onDevice || snapshot.generation == generation {"
     return [
+        {"name": "allow-costly-wifi", "filter": "CloudNetworkTests.testNetworkDispatchProperty",
+         "edits": [(factors, "&& !connection.expensive && !connection.constrained)", ")")]},
+        {"name": "inspect-restricted-cloud", "filter": "PCCQuotaTests.testNetworkRestrictionSkipsPCCInspection",
+         "edits": [("Sources/AdaptiveModelRouting/Apple/FoundationModelsRouter.swift",
+                    "!router.allowsCloudOnCurrentNetwork || router.cloudBudget", "router.cloudBudget")]},
+        {"name": "measure-on-prohibited-network", "filter": "CloudNetworkTests.testMeasurementUsesLiveConnection",
+         "edits": [(core, "guard allowsCloudOnCurrentNetwork else", "guard true else"),
+                   (core, "if model == .cloud && !allowsCloudOnCurrentNetwork", "if false && model == .cloud")]},
+        {"name": "enable-pairing-on-preset-change", "filter": "AdaptiveConditionsTests.testApplyingPresetsPreservesExecutionBoundaries",
+         "edits": [(core, "var schedule = configuration.calibration", "var schedule = preset.calibration")]},
+        {"name": "schedule-probe-under-pressure", "filter": "AdaptiveConditionsTests.testDeviceConditionsAndProbeSuppression",
+         "edits": [(profile, "decision.assessment?.defersCalibration != true,", "true,")]},
+        {"name": "ignore-busy-cloud", "filter": "AdaptiveConditionsTests.testBusyProviderProperty",
+         "edits": [(core, "cloudBusy: load && activeCalls[.cloud, default: 0] > 0", "cloudBusy: false")]},
+        {"name": "reward-slower-stream-completion", "filter": "StreamTimingTests.testFirstUpdateTradeoffProperty",
+         "edits": [("Sources/AdaptiveModelRouting/StreamTiming.swift", "headStart - extraWait", "headStart + extraWait")]},
+        {"name": "penalize-longer-request-budget", "filter": "DeadlineRecoveryTests.testTimeoutComparabilityProperty",
+         "edits": [("Sources/AdaptiveModelRouting/DeadlineHistory.swift", "miss.budget >= minimum", "miss.budget >= minimum / 2")]},
+        {"name": "blame-undispatched-provider", "filter": "DeadlineRecoveryTests.testExpiredBeforeDispatchCannotTrainTimeouts",
+         "edits": [(runtime, "attempts.isEmpty, let dispatchedAt, let cutoff", "attempts.isEmpty, let cutoff"),
+                   (runtime, ".expired(dispatchedAt.duration(to: cutoff))", ".expired(attempt.started.duration(to: cutoff))")]},
+        {"name": "block-refresh-on-old-evidence", "filter": "AdaptiveRefreshTests",
+         "edits": [(factors, "cloud.prefix { now.timeIntervalSince($0.date) < configuration.predictionHalfLife }",
+                    "cloud.prefix { now.timeIntervalSince($0.date) < configuration.sampleLifetime }")]},
         {"name": "skip-budget-charge", "filter": "CloudBudgetTests.testDispatchProperty",
          "edits": [(core, "if model == .cloud { try cloudBudget?.consume(calibration: isCalibration) }",
                     "// deliberately skip charging the cloud dispatch")]},
@@ -188,6 +214,7 @@ def main() -> None:
                         ignore=shutil.ignore_patterns(".build", ".git", "__pycache__"))
     shutil.copy2(ROOT / "Package.swift", workspace / "Package.swift")
     selected = "RoutingPreviewTests|CloudBudgetTests|ValidationRoutingTests|CostSafety|CostOwnedStream|FoundationModelsRouterTests|PairedCalibrationTests|PairedStreamingTests|PresetsAndDiagnosticsTests|ProfileControlTests|Quota|RoutingAccuracyTests|RequestControlTests"
+    selected += "|CloudNetworkTests|AdaptiveConditionsTests|StreamTimingTests|DeadlineRecoveryTests|AdaptiveRefreshTests|RoutingFactorsTests"
     results = []
     baseline = run("baseline", selected, workspace, artifacts, args.timeout)
     results.append(baseline)
