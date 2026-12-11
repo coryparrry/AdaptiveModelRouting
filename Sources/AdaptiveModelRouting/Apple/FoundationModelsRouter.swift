@@ -26,6 +26,7 @@ public final class FoundationModelsRouter {
     let instructions: String?
     private let options: GenerationOptions
     private let modelIdentifier: String
+    private let expectedResponseTokens: Int?
     let shouldFallback: (InferenceRoute, any Error) -> Bool
 
     /// Exposes current learned timings without requiring the caller to navigate the core router.
@@ -73,13 +74,24 @@ public final class FoundationModelsRouter {
     /// Injects SDK operations for deterministic tests without exposing a second public provider abstraction.
     init(router: AdaptiveRouter, instructions: String? = nil, options: GenerationOptions,
         backend: any FoundationModelsBackend, modelIdentifier: String = "apple-default-models",
+        expectedResponseTokens: Int? = nil,
         shouldFallback: @escaping (InferenceRoute, any Error) -> Bool = { _, error in isRetryable(error) }) {
         self.router = router
         self.instructions = instructions
         self.options = options
         self.backend = backend
         self.modelIdentifier = modelIdentifier
+        self.expectedResponseTokens = expectedResponseTokens
         self.shouldFallback = shouldFallback
+    }
+
+    /// Returns a view sharing this workload, budget and calibration, with an estimate for similar answers.
+    /// The estimate is capped at the generation limit. A nonpositive value clears the estimate.
+    /// This never changes generation options or the space reserved for the response.
+    public func expectingResponseTokens(_ count: Int) -> FoundationModelsRouter {
+        FoundationModelsRouter(router: router, instructions: instructions, options: options, backend: backend,
+            modelIdentifier: modelIdentifier, expectedResponseTokens: count > 0 ? count : nil,
+            shouldFallback: shouldFallback)
     }
 
     /// Maps explicit Apple transport, quota and service failures while preserving refusals and invalid requests.
@@ -144,7 +156,7 @@ public final class FoundationModelsRouter {
             let prepared = try await self.prepare(prompt: prompt, schema: schema, policy: policy, context: context)
             let result = try await self.router.performDetailed(context: context, inputTokens: prepared.tokens,
                 localContextCapacity: prepared.capacity, policy: policy,
-                workload: .init(expectedOutputTokens: prepared.options.maximumResponseTokens), availability: prepared.availability, calibrationIdentifier: prepared.identity,
+                workload: prepared.workload, availability: prepared.availability, calibrationIdentifier: prepared.identity,
                 cloudReadinessObserved: prepared.cloudReadinessObserved, validator: validator,
                 shouldFallback: { self.shouldFallback($0, $1) },
                 cloudPermission: { self.allowsCloud(policy: policy, calibration: $0) },
@@ -174,6 +186,7 @@ public final class FoundationModelsRouter {
     struct PreparedRequest {
         let tokens: Int
         let capacity: Int
+        let workload: RoutingWorkload
         let availability: RoutingAvailability
         /// A budget or network restriction carries no information about provider readiness.
         let cloudReadinessObserved: Bool
@@ -224,8 +237,11 @@ public final class FoundationModelsRouter {
                 cloud: current.cloud, cloudQuota: current.cloudQuota)
         }
         try context.checkActive()
+        // The unhinted representation keeps old caches usable. Hints never change the model identity.
+        let workload = expectedResponseTokens.map { RoutingWorkload(expectedOutputTokens: $0, maximumResponseTokens: limit) }
+            ?? RoutingWorkload(expectedOutputTokens: limit)
         return PreparedRequest(tokens: tokens, capacity: availability.onDevice ? backend.localContextCapacity : 0,
-            availability: availability, cloudReadinessObserved: policy != .localOnly &&
+            workload: workload, availability: availability, cloudReadinessObserved: policy != .localOnly &&
                 router.allowsCloudOnCurrentNetwork && router.cloudBudget?.remainingCalls != 0,
             options: options, identity: identity, tokenizationError: tokenizationError)
     }

@@ -39,7 +39,7 @@ extension FoundationModelsRouter {
         try await router.withRequest(deadline: deadline, onAttempt: nil) { context in
             let request = try await self.prepare(prompt: prompt, schema: schema, policy: policy, context: context)
             let preview = self.router.preview(inputTokens: request.tokens, localContextCapacity: request.capacity,
-                policy: policy, workload: .init(expectedOutputTokens: request.options.maximumResponseTokens),
+                policy: policy, workload: request.workload,
                 availability: request.availability, validationRule: validationRule,
                 calibrationIdentifier: request.identity, deadline: context.remainingDeadline, responseMode: responseMode)
             if preview.firstRoute == nil, let error = request.tokenizationError { throw error }

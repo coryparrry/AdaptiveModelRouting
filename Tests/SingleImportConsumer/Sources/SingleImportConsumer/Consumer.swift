@@ -53,10 +53,13 @@ public func adaptivePreview(for prompt: String) async throws -> RoutingAssessmen
         cloudNetwork: .unrestrictedWiFiOrWired, minimumFirstUpdateSavingSeconds: 0.15)
     let core = AdaptiveRouter(configuration: settings, persistence: .memoryOnly)
     let deadline = RoutingDeadline.after(.seconds(2))
-    let plan = core.preview(inputTokens: 100, localContextCapacity: 4096, deadline: deadline, responseMode: .streaming)
+    let plan = core.preview(inputTokens: 100, localContextCapacity: 4096,
+        workload: .init(expectedOutputTokens: 64, maximumResponseTokens: 512),
+        deadline: deadline, responseMode: .streaming)
     _ = plan.decision.assessment?.cloudFit?.withinDeadline
     _ = plan.decision.assessment?.localStream?.firstUpdateSeconds
     core.applySelectionPreset(.init(factors: [.network, .deadline, .device, .providerLoad, .firstUpdate]))
     let apple = FoundationModelsRouter(workload: "chat", configuration: settings, persistence: .memoryOnly)
-    return try await apple.preview(for: prompt, deadline: deadline, responseMode: .streaming).decision.assessment
+    return try await apple.expectingResponseTokens(64)
+        .preview(for: prompt, deadline: deadline, responseMode: .streaming).decision.assessment
 }

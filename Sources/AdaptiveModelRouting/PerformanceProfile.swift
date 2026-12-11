@@ -117,7 +117,7 @@ public nonisolated struct PerformanceProfile: Codable, Sendable {
                 && now.timeIntervalSince($0.date) < configuration.failureBackoff
         }) { return .init(route: .onDevice, reason: .cloudBackoff) }
         guard InferenceExecutor.fitsLocal(inputTokens: inputTokens, localCapacity: localCapacity,
-            responseReserve: max(configuration.localResponseReserve, workload.expectedOutputTokens ?? 0))
+            responseReserve: workload.responseReserve(minimum: configuration.localResponseReserve))
             else { return .init(route: .cloud, reason: .localContextExceeded) }
         if failures.contains(where: {
             $0.model == .onDevice && now.timeIntervalSince($0.date) >= 0
@@ -229,7 +229,7 @@ public nonisolated struct PerformanceProfile: Codable, Sendable {
               connection.kind != .offline,
               (decision.route == .cloud || availability.permitsCloudCalibration),
               InferenceExecutor.fitsLocal(inputTokens: inputTokens, localCapacity: localCapacity,
-                  responseReserve: max(configuration.localResponseReserve, workload.expectedOutputTokens ?? 0)),
+                  responseReserve: workload.responseReserve(minimum: configuration.localResponseReserve)),
               !failures.contains(where: {
                   ($0.model == .onDevice || $0.connection == connection)
                       && now.timeIntervalSince($0.date) >= 0

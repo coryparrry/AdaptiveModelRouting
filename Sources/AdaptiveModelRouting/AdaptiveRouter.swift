@@ -258,7 +258,7 @@ public final class AdaptiveRouter {
             }
         }
         return RoutingPreview(decision: decision, availability: ready, inputTokens: inputTokens,
-            localCapacity: localCapacity, reserve: max(configuration.localResponseReserve, workload.expectedOutputTokens ?? 0),
+            localCapacity: localCapacity, reserve: workload.responseReserve(minimum: configuration.localResponseReserve),
             calibrationRoute: probe, remainingCloudCalls: cloudBudget?.remainingCalls)
     }
 

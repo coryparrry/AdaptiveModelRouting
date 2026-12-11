@@ -36,6 +36,37 @@ final class WorkloadEstimationTests: XCTestCase {
         }
     }
 
+    /// Each pair shares its input and cap. Replay rounded historical timings with illustrative length hints.
+    func testMixedAnswerLengthsRetainBothWinnersAfterReload() throws {
+        let short = RoutingWorkload(expectedOutputTokens: 16, maximumResponseTokens: 256)
+        let long = RoutingWorkload(expectedOutputTokens: 192, maximumResponseTokens: 256)
+        let pairs = [(short, 0.523, 0.704), (long, 3.447, 2.984), (long, 3.472, 2.683),
+                     (long, 3.503, 2.698), (short, 0.382, 0.617), (short, 0.413, 0.752)]
+        for offset in pairs.indices {
+            var history = PerformanceProfile()
+            for index in pairs.indices {
+                let (work, local, cloud) = pairs[(index + offset) % pairs.count]
+                let date = now.addingTimeInterval(Double(index - pairs.count))
+                history.record(model: .onDevice, tokens: 313, seconds: local, connection: wifi, now: date, workload: work)
+                history.record(model: .cloud, tokens: 313, seconds: cloud, connection: wifi, now: date, workload: work)
+            }
+            let profile = try JSONDecoder().decode(PerformanceProfile.self, from: JSONEncoder().encode(history))
+            for (work, winner) in [(short, InferenceRoute.onDevice), (long, .cloud)] {
+                let result = profile.decision(inputTokens: 313, localCapacity: 4096, connection: wifi,
+                    now: now, configuration: .adaptive, workload: work)
+                XCTAssertEqual(result.route, winner)
+                XCTAssertEqual(result.localEstimate?.sampleCount, 3)
+                XCTAssertEqual(result.cloudEstimate?.sampleCount, 3)
+                for other in [RoutingWorkload(expectedOutputTokens: work.expectedOutputTokens),
+                              .init(expectedOutputTokens: work.expectedOutputTokens, maximumResponseTokens: 512)] {
+                    let cold = profile.decision(inputTokens: 313, localCapacity: 4096, connection: wifi,
+                        now: now, configuration: .adaptive, workload: other)
+                    XCTAssertEqual(cold.reason, .insufficientEvidence)
+                }
+            }
+        }
+    }
+
     /// Cloud session reuse cannot supply fresh-session estimates, and local reuse requires new calibration.
     func testSessionStatesAreComparedPerProvider() {
         var profile = trained(workload: .init(cloudSession: .reused))
@@ -109,5 +140,34 @@ final class WorkloadEstimationTests: XCTestCase {
             workload: .init(expectedOutputTokens: 200), cloud: { nil },
             onDevice: { XCTFail("Generation must fit alongside the full input."); return 0 })
         XCTAssertNil(result)
+    }
+
+    /// Restored estimates must never shrink the configured reserve or the generation cap.
+    @MainActor
+    func testRestoredOutputLimitProperty() async throws {
+        for reserve in [1, 400, 1_024] {
+            let router = AdaptiveRouter(monitorConnection: false,
+                configuration: .init(localResponseReserve: reserve), persistence: .memoryOnly)
+            for limit in [64, 512, 1_024] {
+                for estimate in [1, limit / 2, limit] {
+                    let data = try JSONSerialization.data(withJSONObject: [
+                        "localSession": "fresh", "cloudSession": "fresh",
+                        "expectedOutputTokens": estimate, "maximumResponseTokens": limit
+                    ])
+                    let work = try JSONDecoder().decode(RoutingWorkload.self, from: data)
+                    for space in [-1, 0, 1] {
+                        let capacity = 100 + max(reserve, limit) + space
+                        let plan = router.preview(inputTokens: 100, localContextCapacity: capacity,
+                            policy: .localOnly, workload: work)
+                        XCTAssertEqual(plan.localInputLimit, 100 + space)
+                        let result = try await router.respondDetailed(inputTokens: 100, localContextCapacity: capacity,
+                            policy: .localOnly, workload: work, cloud: { XCTFail(); return nil }, onDevice: { "local" })
+                        XCTAssertEqual(result.status, space < 0 ? .requiresChunking : .completed)
+                        XCTAssertEqual(result.attempts.count, space < 0 ? 0 : 1)
+                        XCTAssertEqual(result.route, plan.firstRoute)
+                    }
+                }
+            }
+        }
     }
 }

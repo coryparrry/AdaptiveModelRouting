@@ -88,6 +88,11 @@ final class DeadlineRecoveryTests: XCTestCase {
         }
         XCTAssertEqual(cases, 900)
         XCTAssertEqual(router.choose(inputTokens: 100, localCapacity: 8192, workload: work, deadline: .unlimited), .cloud)
+        for limit in [100, 256, 512] {
+            let hinted = RoutingWorkload(expectedOutputTokens: 100, maximumResponseTokens: limit, cloudSession: .reused)
+            let plan = router.preview(inputTokens: 100, localContextCapacity: 8192, workload: hinted, deadline: .after(.seconds(1)))
+            XCTAssertEqual(plan.decision.assessment?.cloudTimeouts, 0)
+        }
     }
 
     /// Recent misses influence later work on either lane but can never relax a hard provider or quota rule.

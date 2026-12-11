@@ -104,6 +104,27 @@ final class FoundationModelsRouterTests: XCTestCase {
         XCTAssertFalse(router.isCalibrating)
     }
 
+    /// The same rule can reject long answers without steering short answers or changing the provider's cap.
+    func testValidationUsesExpectedAnswerLength() async throws {
+        let backend = Backend()
+        let core = AdaptiveRouter(monitorConnection: false, configuration: .adaptive, persistence: .memoryOnly)
+        let router = FoundationModelsRouter(router: core, options: .init(maximumResponseTokens: 512), backend: backend)
+        let rule = RoutingValidator<String>(id: "detail", rejectionThreshold: 1) { $0 == "cloud" }
+        let detailed = router.expectingResponseTokens(Int.max)
+        let brief = router.expectingResponseTokens(16)
+        _ = try await detailed.respond(to: "synthetic", validator: rule)
+        let result = try await detailed.preview(for: "synthetic", validator: rule)
+        XCTAssertEqual(result.decision.reason, .validationHistory)
+        XCTAssertEqual(core.profile.samples.first?.workload, .init(expectedOutputTokens: 512, maximumResponseTokens: 512))
+        for independent in [brief, router, detailed.expectingResponseTokens(0), detailed.expectingResponseTokens(-1)] {
+            let plan = try await independent.preview(for: "synthetic", validator: rule)
+            XCTAssertEqual(plan.decision.reason, .localFirst)
+            XCTAssertEqual(plan.localInputLimit, 8192 - 512)
+        }
+        XCTAssertEqual(backend.routes, [.onDevice, .cloud])
+        XCTAssertEqual(backend.limits, [512, 512])
+    }
+
     /// Hard policies apply before counting and checking quota, even without a generation request.
     func testPreviewUsesOnlyPermittedPreflight() async throws {
         let backend = Backend()

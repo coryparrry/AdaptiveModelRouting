@@ -40,6 +40,7 @@ struct RoutingLocalCheck {
             instructions: "Extract the exact number of items and total amount in pence from a receipt.",
             configuration: .init(customizing: .adaptive, calibration: .singleProvider),
             options: .init(maximumResponseTokens: 128), persistence: .memoryOnly, cloudBudget: budget)
+            .expectingResponseTokens(32)
         let prompt = "Receipt: tea and toast. Item count: 2. Total: 450 pence."
         let preview = try await router.preview(for: prompt, generating: Receipt.self,
             policy: .localOnly, responseMode: .streaming)
@@ -82,6 +83,7 @@ struct RoutingLocalCheck {
             }
         }
         guard completed, updates > 0, router.profile.samples.count == 2,
+              router.profile.samples.allSatisfy({ $0.workload == .init(expectedOutputTokens: 32, maximumResponseTokens: 128) }),
               router.profile.samples.compactMap(\.firstUpdateSeconds).count == 1,
               budget.usedCalls == 0, !router.isCalibrating else {
             throw CheckFailure("Expected two successful timings, one stream and zero cloud calls.")
