@@ -72,3 +72,9 @@ Reproduced cold-start repetition with four minimum-sample settings and erroneous
 Give the interactive demo an Adaptive preset, simulated connection choices and first-update diagnostics. Support changing the selection preset on a retained router without rebuilding the owner, losing history, enabling pairing on a single-provider router, or relaxing a network restriction. Existing threshold-only edits stay narrow. Add deterministic examples for the command-line walkthrough, external single-import consumer and DocC. Keep all sample-provider defaults unchanged. Verify nested settings, provider occupancy across preset changes, simulated path selection and successful compilation on the supported platforms.
 
 Added runtime preset switching for both sample modes, fixture network selection and first-update timings, with the original launch defaults intact. The offline replay compares five deterministic choices against Fastest. It checks the expected difference for each one and prints deadline counts and streaming medians. The 56 focused tests, 20 sample tests, walkthrough and single-import consumer build passed without native inference.
+
+### Rechecking stale evidence
+
+A deadline preference that suppresses a secondary call can prevent the slower lane from ever supplying new timings until the entire profile ages out. Exercise the old, slow provider on both sides of the decision and verify due refresh resumes. Limit deadline and streaming overrides to fresh evidence using the existing prediction half-life. Preserve ordinary weighted estimates, calibration cadence, explicit opt-outs and cost pacing.
+
+Two red runs exposed 31 stale-history assertions and two blocked cold calibration cases. The adaptive window now expires after one prediction half-life (five minutes by default). A known slow foreground lane may still calibrate an unobserved alternative under the original eligibility and pacing rules. All 68 focused tests passed after the fix.

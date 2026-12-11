@@ -137,9 +137,9 @@ public nonisolated struct PerformanceProfile: Codable, Sendable {
         let budget = deadline ?? configuration.requestDeadline
         let timeouts = deadlines.counts(tokens: inputTokens, workload: workload, mode: responseMode,
             deadline: budget, connection: connection, now: now, configuration: configuration)
-        guard let assessment = RoutingAssessment.evaluate(configuration: configuration, conditions: conditions,
-            connection: connection, deadline: budget, responseMode: responseMode, timeouts: timeouts,
-            local: localSamples, cloud: cloudSamples) else { return base }
+        guard let assessment = RoutingAssessment.evaluate(configuration: configuration, conditions: conditions, now: now,
+            connection: connection, deadline: budget, responseMode: responseMode, preferred: base.route,
+            timeouts: timeouts, local: localSamples, cloud: cloudSamples) else { return base }
         let (route, reason) = assessment.preference(configuration: configuration, baseline: base) ?? (base.route, base.reason)
         return .init(route: route, reason: reason, localEstimate: base.localEstimate,
             cloudEstimate: base.cloudEstimate, assessment: assessment)

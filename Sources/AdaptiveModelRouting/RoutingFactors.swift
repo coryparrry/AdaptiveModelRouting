@@ -96,29 +96,35 @@ extension RoutingDeadline {
 
 extension RoutingAssessment {
     /// Compares the bounded sample windows without fitting a distribution to small or skewed histories.
-    static func evaluate(configuration: RoutingConfiguration, conditions: RoutingConditions,
+    static func evaluate(configuration: RoutingConfiguration, conditions: RoutingConditions, now: Date,
         connection: PerformanceProfile.Connection, deadline: RoutingDeadline, responseMode: RoutingResponseMode,
-        timeouts: DeadlineHistory.Counts, local: [PerformanceProfile.Sample], cloud: [PerformanceProfile.Sample]) -> Self? {
+        preferred: InferenceRoute, timeouts: DeadlineHistory.Counts,
+        local: [PerformanceProfile.Sample], cloud: [PerformanceProfile.Sample]) -> Self? {
         let factors = configuration.factors
         guard !factors.isEmpty else { return nil }
         let network = factors.contains(.network) && (connection.expensive || connection.constrained || conditions.weakLink)
         let device = factors.contains(.device) && (conditions.lowPowerMode || conditions.thermalPressure)
         let busy = factors.contains(.providerLoad) && (conditions.localBusy || conditions.cloudBusy)
+        // Older timings still inform the weighted baseline. They must not suppress refresh indefinitely.
+        let recentLocal = local.prefix { now.timeIntervalSince($0.date) < configuration.predictionHalfLife }
+        let recentCloud = cloud.prefix { now.timeIntervalSince($0.date) < configuration.predictionHalfLife }
         /// Require a full minimum sample window independently for each lane.
-        func fit(_ samples: [PerformanceProfile.Sample]) -> DeadlineFit? {
+        func fit(_ samples: ArraySlice<PerformanceProfile.Sample>) -> DeadlineFit? {
             guard factors.contains(.deadline), let limit = deadline.seconds,
                   samples.count >= configuration.minimumSamples else { return nil }
             return .init(withinDeadline: samples.count { $0.seconds < limit }, sampleCount: samples.count)
         }
-        let localFit = fit(local)
-        let cloudFit = fit(cloud)
-        let atRisk = localFit?.majority == false || cloudFit?.majority == false ||
-            max(timeouts.local, timeouts.cloud) >= configuration.minimumSamples
+        let localFit = fit(recentLocal)
+        let cloudFit = fit(recentCloud)
+        let otherFit = preferred == .cloud ? localFit : cloudFit
+        let bothKnown = localFit != nil && cloudFit != nil
+        let atRisk = otherFit?.majority == false || (bothKnown && localFit?.majority != cloudFit?.majority)
+            || max(timeouts.local, timeouts.cloud) >= configuration.minimumSamples
         let streaming = factors.contains(.firstUpdate) && responseMode == .streaming
         return .init(conditions: conditions, networkPressure: network, localFit: localFit, cloudFit: cloudFit,
             localTimeouts: timeouts.local, cloudTimeouts: timeouts.cloud,
-            localStream: streaming ? StreamTiming(local, minimum: configuration.minimumSamples) : nil,
-            cloudStream: streaming ? StreamTiming(cloud, minimum: configuration.minimumSamples) : nil,
+            localStream: streaming ? StreamTiming(recentLocal, minimum: configuration.minimumSamples) : nil,
+            cloudStream: streaming ? StreamTiming(recentCloud, minimum: configuration.minimumSamples) : nil,
             defersCalibration: network || device || busy || atRisk)
     }
 

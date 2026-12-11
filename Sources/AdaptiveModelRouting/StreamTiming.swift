@@ -8,7 +8,7 @@ extension RoutingAssessment {
         public let sampleCount: Int
 
         /// Ignore older cache entries, complete responses and malformed timing pairs.
-        init?(_ samples: [PerformanceProfile.Sample], minimum: Int) {
+        init?(_ samples: ArraySlice<PerformanceProfile.Sample>, minimum: Int) {
             let streams = samples.compactMap { sample -> (first: Double, total: Double)? in
                 guard let first = sample.firstUpdateSeconds, sample.seconds.isFinite, sample.seconds > 0,
                       first >= 0, first <= sample.seconds else { return nil }
