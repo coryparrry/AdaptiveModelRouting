@@ -110,6 +110,32 @@ final class PCCQuotaTests: XCTestCase {
         }
     }
 
+    /// Skipping PCC inspection at the budget limit is not a withdrawal of observed provider readiness.
+    func testBudgetLimitedApplePreflightPreservesPaidProbe() async throws {
+        for format in 0..<4 {
+            let backend = Backend()
+            let cloud = ControlledRoutingProvider()
+            backend.cloudProvider = cloud
+            let budget = RoutingCloudBudget(maximumCalls: 1, maximumCalibrationCalls: 1)
+            let core = AdaptiveRouter(monitorConnection: false, persistence: .memoryOnly, cloudBudget: budget)
+            let router = FoundationModelsRouter(router: core, options: .init(maximumResponseTokens: 128), backend: backend)
+            defer { cloud.release(); core.cancelCalibration() }
+            for _ in 0..<3 { _ = try await invoke(router, format: format, policy: .localOnly) }
+            let first = try await invoke(router, format: format)
+            XCTAssertEqual(first, .onDevice)
+            await cloud.started.wait()
+            XCTAssertEqual(budget.remainingCalls, 0)
+            backend.policies = []
+            let next = try await invoke(router, format: format)
+            XCTAssertEqual(next, .onDevice)
+            XCTAssertTrue(backend.policies.allSatisfy { $0 == .localOnly })
+            cloud.release()
+            await core.waitForCalibration()
+            XCTAssertEqual(core.lastCalibrationAttempt?.outcome, .succeeded)
+            XCTAssertEqual(backend.routes.filter { $0 == .cloud }.count, 1)
+        }
+    }
+
     /// An overlapping schema change can retire a local probe without cancelling the original text caller.
     func testSchemaChangeDuringLocalProbePreservesForegroundCloudError() async throws {
         let backend = Backend()

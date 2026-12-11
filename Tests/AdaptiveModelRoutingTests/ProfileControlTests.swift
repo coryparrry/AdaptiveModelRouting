@@ -95,6 +95,45 @@ final class ProfileControlTests: XCTestCase {
         }
     }
 
+    /// Rejection-only learning during a locked read remains unsaved until a successful write.
+    func testUnsavedValidationHistoryAfterUnlock() async throws {
+        for tokens in [0, 100] {
+            for count in 0...3 {
+                let directory = try directory()
+                defer { try? FileManager.default.removeItem(at: directory) }
+                let disk = singleProviderRouter(directory: directory, monitorConnection: false)
+                _ = try await disk.measure(model: .onDevice, inputTokens: 20, snapshot: disk.snapshot()) { 1 }
+                let file = directory.appendingPathComponent("latency.json")
+                let original = try Data(contentsOf: file)
+                let manager = FileManager.default
+                try manager.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
+                defer { try? manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path) }
+                let owner = singleProviderRouter(directory: directory, monitorConnection: false)
+                let rule = RoutingValidator<Int>(id: "positive") { $0 > 0 }
+                for _ in 0..<count {
+                    do {
+                        _ = try await owner.respond(inputTokens: tokens, localContextCapacity: 8192, policy: .localOnly,
+                            validator: rule, cloud: { XCTFail(); return 1 }, onDevice: { -1 })
+                        XCTFail("Expected rejected local output")
+                    } catch is RoutingValidationError {}
+                }
+                XCTAssertEqual(owner.storageStatus, .unavailable)
+                try manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+                let preview = owner.preview(inputTokens: 100, localContextCapacity: 8192, validator: rule)
+                let expected = tokens == 0 ? 0 : count
+                XCTAssertEqual(preview.decision.validationEvidence?.consecutiveLocalRejections, expected)
+                XCTAssertEqual(try Data(contentsOf: file), original)
+                XCTAssertEqual(owner.storageStatus, expected > 0 ? .notPersisted : .persisted,
+                    "tokens=\(tokens), rejections=\(count)")
+                _ = try await owner.measure(model: .onDevice, inputTokens: 30, snapshot: owner.snapshot()) { 1 }
+                XCTAssertEqual(owner.storageStatus, .persisted)
+                let reopened = singleProviderRouter(directory: directory, monitorConnection: false)
+                XCTAssertEqual(reopened.preview(inputTokens: 100, localContextCapacity: 8192, validator: rule)
+                    .decision.validationEvidence?.consecutiveLocalRejections, expected)
+            }
+        }
+    }
+
     /// A non-clearing opt-out detaches a locked cache even when an earlier cloud call still owes a retry hint.
     func testDetachFromUnreadableCachePreventsLateWrites() async throws {
         let directory = try directory()

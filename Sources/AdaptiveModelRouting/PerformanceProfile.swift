@@ -45,6 +45,9 @@ public nonisolated struct PerformanceProfile: Codable, Sendable {
     /// Optional so version-one caches without app validation evidence still decode.
     private var validation: ValidationHistory?
 
+    /// Rejections can be the only new evidence gathered while a disk cache is locked.
+    var hasObservations: Bool { validation != nil || !samples.isEmpty || !failures.isEmpty }
+
     /// Keeps semantic verdicts independent of provider health and timing observations.
     mutating func recordValidation(_ accepted: Bool, model: InferenceRoute, rule: ValidationRule,
         tokens: Int, workload: RoutingWorkload, now: Date) {

@@ -250,7 +250,7 @@ public final class AdaptiveRouter {
     /// Executes within the caller's request scope so streaming and preflight share cancellation and diagnostics.
     func performDetailed<Value>(context: RoutingRequestContext, inputTokens: Int, localContextCapacity: Int,
         policy: RoutingPolicy, workload: RoutingWorkload, availability: RoutingAvailability,
-        calibrationIdentifier: String? = nil, validator: RoutingValidator<Value>? = nil,
+        calibrationIdentifier: String? = nil, cloudReadinessObserved: Bool = true, validator: RoutingValidator<Value>? = nil,
         onDecision: ((RoutingDecision) -> Void)? = nil, canFallback: () -> Bool = { true },
         shouldFallback: @escaping @MainActor (InferenceRoute, any Error) -> Bool,
         cloudPermission: @escaping @MainActor (Bool) -> Bool = { _ in true },
@@ -260,6 +260,7 @@ public final class AdaptiveRouter {
         onDevice: @escaping @MainActor (RoutingRequestContext, Bool) async throws -> Value
     ) async throws -> RoutingResult<Value> {
         try context.checkActive()
+        let reportedUnavailable = cloudReadinessObserved && !availability.cloud
         if availability.cloudQuota != .unknown { lastKnownCloudQuota = availability.cloudQuota }
         let availability = providerAvailability(availability, now: .now)
             .restricted(to: policy, conserveQuota: configuration.conserveCloudQuota)
@@ -272,7 +273,8 @@ public final class AdaptiveRouter {
             return isCalibration ? self.cloudBudget?.permitsCalibration != false : self.cloudBudget?.remainingCalls != 0
         }
         // Spending the final slot blocks new calls. It does not revoke the call that spent it.
-        let cloudWithdrawn = policy != .localOnly && !availability.cloud && cloudBudget?.remainingCalls != 0
+        let cloudWithdrawn = policy != .localOnly
+            && (reportedUnavailable || (!availability.cloud && cloudBudget?.remainingCalls != 0))
         if availability.hasCloudQuotaPressure || cloudWithdrawn {
             calibration.cancelCloudProbe()
         }
@@ -655,7 +657,7 @@ public final class AdaptiveRouter {
                     lastLocalLearning = max(lastLocalLearning ?? storedLearning, storedLearning)
                 }
                 if cache.system == system && (identity == nil || cache.identity == identity) {
-                    let changed = recovery.hasChanges || !profile.samples.isEmpty || !profile.failures.isEmpty
+                    let changed = recovery.hasChanges || profile.hasObservations
                     profile.restorePrior(cache.profile, recovery: recovery, configuration: configuration)
                     identity = cache.identity
                     storageStatus = changed ? .notPersisted : .persisted

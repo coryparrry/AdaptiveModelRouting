@@ -126,24 +126,29 @@ final class CloudBudgetTests: XCTestCase {
 
     /// Exhausting a shared allowance closes admission without revoking an already paid probe.
     func testSpentSlotDoesNotCancelAlreadyAdmittedWork() async throws {
-        for policy in [RoutingPolicy.automatic, .cloudRequired, .localOnly] {
-            let budget = RoutingCloudBudget(maximumCalls: 1, maximumCalibrationCalls: 1)
-            let router = owner(budget)
-            let probe = ControlledRoutingProvider()
-            defer { probe.release(); router.cancelCalibration() }
-            for _ in 0..<3 {
+        for ready in [true, false] {
+            for policy in [RoutingPolicy.automatic, .cloudRequired, .localOnly] {
+                let budget = RoutingCloudBudget(maximumCalls: 1, maximumCalibrationCalls: 1)
+                let router = owner(budget)
+                let probe = ControlledRoutingProvider()
+                defer { probe.release(); router.cancelCalibration() }
+                for _ in 0..<3 {
+                    _ = try await router.respond(inputTokens: 100, localContextCapacity: 800,
+                        policy: .localOnly, cloud: { XCTFail(); return "wrong" }, onDevice: { "ok" })
+                }
                 _ = try await router.respond(inputTokens: 100, localContextCapacity: 800,
-                    policy: .localOnly, cloud: { XCTFail(); return "wrong" }, onDevice: { "ok" })
+                    cloud: { await probe.call() }, onDevice: { await probe.started.wait(); return "ok" })
+                XCTAssertEqual(budget.remainingCalls, 0)
+                _ = try await router.respondDetailed(inputTokens: 100, localContextCapacity: 800,
+                    policy: policy, availability: .init(cloud: ready), cloud: { XCTFail(); return "wrong" }, onDevice: { "ok" })
+                probe.release()
+                await router.waitForCalibration()
+                let withdrawn = !ready && policy != .localOnly
+                XCTAssertEqual(router.lastCalibrationAttempt?.outcome, withdrawn ? .cancelled : .succeeded,
+                    "policy=\(policy), cloudReady=\(ready)")
+                XCTAssertEqual(router.profile.samples.contains { $0.model == .cloud }, !withdrawn)
+                XCTAssertEqual(budget.usedCalls, 1)
             }
-            _ = try await router.respond(inputTokens: 100, localContextCapacity: 800,
-                cloud: { await probe.call() }, onDevice: { await probe.started.wait(); return "ok" })
-            XCTAssertEqual(budget.remainingCalls, 0)
-            _ = try await router.respond(inputTokens: 100, localContextCapacity: 800,
-                policy: policy, cloud: { XCTFail(); return "wrong" }, onDevice: { "ok" })
-            probe.release()
-            await router.waitForCalibration()
-            XCTAssertEqual(router.lastCalibrationAttempt?.outcome, .succeeded, "policy=\(policy)")
-            XCTAssertEqual(budget.usedCalls, 1)
         }
     }
 

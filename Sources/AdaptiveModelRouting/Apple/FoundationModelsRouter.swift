@@ -145,7 +145,8 @@ public final class FoundationModelsRouter {
             let result = try await self.router.performDetailed(context: context, inputTokens: prepared.tokens,
                 localContextCapacity: prepared.capacity, policy: policy,
                 workload: .init(expectedOutputTokens: prepared.options.maximumResponseTokens), availability: prepared.availability, calibrationIdentifier: prepared.identity,
-                validator: validator, shouldFallback: { self.shouldFallback($0, $1) },
+                cloudReadinessObserved: prepared.cloudReadinessObserved, validator: validator,
+                shouldFallback: { self.shouldFallback($0, $1) },
                 cloudPermission: { self.allowsCloud(policy: policy, calibration: $0) },
                 localPermission: { self.backend.availability(for: .localOnly).onDevice },
                 cloud: { _, _ in try await generate(.cloud, prepared.options) },
@@ -174,6 +175,8 @@ public final class FoundationModelsRouter {
         let tokens: Int
         let capacity: Int
         let availability: RoutingAvailability
+        /// Budget-only ineligibility carries no information about an already running PCC request.
+        let cloudReadinessObserved: Bool
         let options: GenerationOptions
         let identity: String
         let tokenizationError: (any Error)?
@@ -222,6 +225,7 @@ public final class FoundationModelsRouter {
         }
         try context.checkActive()
         return PreparedRequest(tokens: tokens, capacity: availability.onDevice ? backend.localContextCapacity : 0,
-            availability: availability, options: options, identity: identity, tokenizationError: tokenizationError)
+            availability: availability, cloudReadinessObserved: policy != .localOnly && router.cloudBudget?.remainingCalls != 0,
+            options: options, identity: identity, tokenizationError: tokenizationError)
     }
 }
