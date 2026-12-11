@@ -4,7 +4,11 @@ Add one package product and retain one router for each workload.
 
 ## Install
 
-The repository is private, so your Git or Xcode account needs read access. Add the `AdaptiveModelRouting` product to the app target and use `import AdaptiveModelRouting`. The existing `0.1.0` tag predates the current APIs; use the development branch or a reviewed commit until a new release is published.
+Add [AdaptiveModelRouting](https://github.com/coryparrry/AdaptiveModelRouting) to your app in Xcode or SwiftPM. Choose the `AdaptiveModelRouting` product and use `import AdaptiveModelRouting`.
+
+Version 0.3.0 includes the Apple adapter, routing policies and streaming. Use a local dependency on this checkout for <doc:ValidatingAnswers>, <doc:CloudBudgets> and <doc:PreviewingRequests> until those additions ship.
+
+To see the router respond to a sequence of rejected labels without calling a model, run `swift run --package-path Demo RoutingWalkthrough` from the repository root on macOS 27+.
 
 ## Use the Apple adapter
 

@@ -9,7 +9,7 @@ python3 scripts/validate.py
 git diff --check
 ```
 
-The validation command runs the package's debug/release tests, external one-import consumer, sample model tests, iOS cross-compilation and DocC conversion. It keeps full logs and `summary.json` under `.build/validation`; inspect those logs for failures instead of repeatedly rerunning unchanged conditions. CI uses the same command on the official `xcode-27` runner image and uploads the evidence and DocC archive.
+The validation command runs the package's debug/release tests, external one-import consumer, sample model tests, offline routing walkthrough, iOS cross-compilation and DocC conversion. It keeps full logs and `summary.json` under `.build/validation`; inspect those logs for failures instead of repeatedly rerunning unchanged conditions. CI uses the same command on the official `xcode-27` runner image and uploads the evidence and DocC archive.
 
 Runs using the same evidence directory wait for one another. Each run replaces the previous summary when it starts. The last entry reports `running`, `failed` or `interrupted` until validation succeeds. A successful summary contains only completed stages with exit code zero.
 
@@ -18,7 +18,7 @@ The DocC archive is zipped before upload because its generated symbol filenames 
 
 Add regression tests for changed behavior and maintain at least 85% documentation-comment/docstring coverage. `scripts/check_documentation.py` reports lexical Swift declaration coverage and Python AST docstrings separately. Generated code and build directories are excluded.
 
-Preserve the one-product, one-import public API. Hard provider constraints must apply during preflight, fallback, streaming and failure. Never retry after publishing partial output. Deadlines and cancellation must not permit late profile training or callbacks, and reset must preserve unrelated files.
+Keep all routing features available through the AdaptiveModelRouting product and import. Usage reporting stays separate and opt-in. Hard provider constraints must apply during preview, preflight, validation, fallback, streaming and failure. Previews must leave the call budget and calibration cadence untouched. Never retry after publishing partial output. Deadlines and cancellation must not permit late profile training or callbacks, and reset must preserve unrelated files.
 
 Tests and CI use injected providers. The release workflow reuses the offline validation suite and checks versioned SwiftPM installation before publishing. See the [release guide](docs/releasing.md) for staging, deployment, and separate live Apple inference checks.
 

@@ -1,70 +1,123 @@
 # AdaptiveModelRouting
 
-AdaptiveModelRouting is a Swift package for iOS and macOS that routes language model requests between on-device and cloud models, including Apple Foundation Models and Private Cloud Compute. When both providers are allowed, it learns from measured response times and chooses the one it expects to answer faster for the request size and current connection.
+Choose between an on-device model and a cloud model in Swift. Keep private prompts on device, learn which provider is faster, or check an answer before spending a cloud call. Use Apple Foundation Models and Private Cloud Compute (PCC) or bring two Swift closures.
 
-- **Control where each prompt goes.** Use `.localOnly` to keep a sensitive request on the device, `.cloudRequired` for a task that needs the cloud model, or `.automatic` to let the router choose. By default, automatic calibration can send the same prompt to both providers.
-- **Recover from temporary failures.** The router can try another permitted provider if a request fails. Once it publishes a streaming update, it stays with that provider. The Apple adapter also respects reset dates reported by PCC quota and Foundation Models rate-limit errors.
-- **Use text, structured output, or streaming.** Use the Apple Foundation Models adapter, or bring your own local and cloud providers as Swift closures.
-- **Inspect a routing decision.** Detailed results show why a provider was selected, which one answered, and how long each foreground attempt took. The router stores timing history on the device and saves no prompts or generated responses.
+**One import · No third-party dependencies · MIT**
 
-Build with an iOS or macOS 27 SDK. The core router supports iOS 26+ and macOS 26+. The Apple adapter requires iOS 27+ or macOS 27+. The package has no third-party dependencies.
+Build with an iOS or macOS 27 SDK. The core runs on iOS 26+ and macOS 26+. The Apple adapter requires iOS 27+ or macOS 27+.
 
-## Add the package
+## Try it without a model
 
-For the Apple adapter and the features below, use version 0.2.0 or later. In Xcode, choose **File → Add Package Dependencies**, enter the repository URL, and select the **AdaptiveModelRouting** library. In a Swift package, add this dependency to `Package.swift`:
+From this checkout on macOS 27+, run the offline inbox classifier. It needs no API key, Apple Intelligence setup, entitlement or network access.
 
-```swift
-.package(url: "https://github.com/coryparrry/AdaptiveModelRouting.git", .upToNextMinor(from: "0.2.0"))
+```sh
+swift run --package-path Demo RoutingWalkthrough
 ```
 
-Until version 0.2.0 is published, place a checkout beside your app’s package and use a local dependency:
+The [example](Demo/Sources/RoutingWalkthrough/main.swift) uses fixed answers to make each decision reproducible. It accepts only three labels and has a budget of three cloud calls.
+
+| Request | What happens | Cloud calls left |
+| --- | --- | ---: |
+| 1 | The local label passes | 3 |
+| 2–3 | The local labels fail the check. Cloud supplies valid replacements | 1 |
+| 4 | Two recent local rejections and a cloud success move cloud to the front | 0 |
+| 5 | The cloud budget is spent. The local label passes | 0 |
+| 6 | Cloud is required. Neither provider runs | 0 |
+
+For an interactive streaming demo, run `swift run --package-path Demo RoutingDemo`. It starts with simulated providers and a local-only policy. [Demo guide](Demo/README.md)
+
+## Install
+
+In Xcode, choose **File → Add Package Dependencies**, enter `https://github.com/coryparrry/AdaptiveModelRouting.git` and select the **AdaptiveModelRouting** library. For SwiftPM, add the package and then add `.product(name: "AdaptiveModelRouting", package: "AdaptiveModelRouting")` to your target dependencies.
 
 ```swift
-.package(path: "../AdaptiveModelRouting")
+.package(url: "https://github.com/coryparrry/AdaptiveModelRouting.git", .upToNextMinor(from: "0.3.0"))
 ```
 
-Add `.product(name: "AdaptiveModelRouting", package: "AdaptiveModelRouting")` to your target’s dependencies.
+[Version 0.3.0](https://github.com/coryparrry/AdaptiveModelRouting/releases/tag/v0.3.0) includes latency routing, hard provider policies, streaming and the Apple adapter. **Answer validation, cloud budgets, request previews and the walkthrough are unreleased.** To try them, place this checkout beside your app’s package and use `.package(path: "../AdaptiveModelRouting")` instead of the URL dependency.
 
-## Quick start: generate on device
+## Make a private request
 
-On a supported device with Apple Intelligence ready, this example sends one request to the local model. It needs no PCC entitlement. In an app, keep the router in a main-actor model so it can reuse timings across requests.
+Keep a router on the main actor for each workload so it can reuse timings. With Apple Intelligence ready, this request runs only on device and needs no PCC entitlement.
 
 ```swift
 import AdaptiveModelRouting
 
 let router = FoundationModelsRouter(workload: "summaries")
 let summary = try await router.respond(
-    to: "Summarize this note in one sentence: The garden opens at nine on Saturday.",
+    to: "Summarize in one sentence: The garden opens at nine on Saturday.",
     policy: .localOnly
 )
 print(summary)
 ```
 
-**Try the demo without a model.** From the repository root on macOS 27+, run the command below. The demo opens in simulated, local-only mode. Switch to Automatic and simulate a cloud failure to see which provider answers. [Demo guide](Demo/README.md)
+| Your requirement | Policy |
+| --- | --- |
+| Keep this prompt on the device, including during recovery | `.localOnly` |
+| Require the cloud model even if local would be faster | `.cloudRequired` |
+| Either model can answer and the prompt may leave the device | `.automatic` (default) |
 
-```sh
-swift run --package-path Demo RoutingDemo
-```
+**Automatic routing can send the same prompt to both providers.** By default the router learns from paired timings. Choose `RoutingConfiguration(calibration: .singleProvider)` to disable secondary calibration. Recovery can still use the other provider. Apple PCC requires your app’s managed entitlement and appropriate signing.
 
-### Choose a policy for other requests
+## Check the answer before returning it
 
-Use `.automatic` when either model is suitable and the prompt may go to the cloud. This is the default when you omit `policy`.
-
-```swift
-let ideas = try await router.respond(to: "Suggest three names for a public garden.", policy: .automatic)
-```
-
-Use `.cloudRequired` when the task needs cloud capabilities. The Apple adapter requires your app to have Apple’s managed PCC entitlement and appropriate signing. If PCC is unavailable, this call throws.
+In this checkout, pass a validator to a complete text or typed request. A validated request uses sequential calls and skips paired calibration. This example checks a label against the app’s allowed values.
 
 ```swift
-let outline = try await router.respond(to: "Outline a citywide tree-planting plan.", policy: .cloudRequired)
+let budget = RoutingCloudBudget(maximumCalls: 20)
+let inbox = FoundationModelsRouter(
+    workload: "inbox",
+    instructions: "Return just one label: personal, work, or other.",
+    cloudBudget: budget
+)
+let label = RoutingValidator<String>(id: "inbox-labels-v1") {
+    ["personal", "work", "other"].contains($0)
+}
+
+let result = try await inbox.respondDetailed(
+    to: "The project review is tomorrow.", validator: label
+)
+print(result.value as Any, result.decision.reason, budget.remainingCalls)
 ```
 
-For typed output, import `FoundationModels`, declare an `@Generable` type, and pass it to `respond(to:generating:)`. [Compiled structured-output example](AppleExamples/AppleGenerator.swift)
+When both providers are eligible, the router starts locally. A rejected answer permits one retry under `.automatic`. By default, two consecutive local rejections and a recent accepted cloud answer favor cloud for comparable requests. Evidence expires after five minutes. A valid label can still be the wrong classification. The check enforces only what your code tests.
+
+Share the budget across workloads to cap cloud dispatches for a session. Failures and cancellations after dispatch count. Optional cloud calibration is disabled on a budget unless you set `maximumCalibrationCalls`. New processes start fresh. Provider billing, token limits and SDK retries remain separate.
+
+[Validation guide](Sources/AdaptiveModelRouting/AdaptiveModelRouting.docc/ValidatingAnswers.md) · [Budget guide](Sources/AdaptiveModelRouting/AdaptiveModelRouting.docc/CloudBudgets.md) · [Typed Apple example](AppleExamples/AppleGenerator.swift)
+
+## See what could run
+
+In this checkout, preview the request with the same policy and validator. Apple preflight checks readiness and counts permitted local input, including instructions and schema. Previewing generates no answer and spends no cloud call.
+
+```swift
+let plan = try await inbox.preview(for: "The project review is tomorrow.", validator: label)
+print(plan.firstRoute as Any, plan.fallbackRoute as Any, plan.calibrationRoute as Any)
+print(plan.localInputTokens as Any, plan.localInputLimit as Any, plan.blockedStatus as Any)
+```
+
+A preview reserves nothing. After generation, `respondDetailed` reports the initial decision, actual route, `didFallback`, and foreground attempts. Use `onAttempt` to see failures even if the call throws. Secondary calibration has separate diagnostics in `lastCalibrationAttempt`. [Preview guide](Sources/AdaptiveModelRouting/AdaptiveModelRouting.docc/PreviewingRequests.md)
+
+## Use your own providers
+
+Supply the complete local input count, context capacity and expected output length. Enforce actual output limits in the providers. Retain one router and cache directory per workload.
+
+```swift
+let core = AdaptiveRouter(configuration: .init(calibration: .singleProvider))
+let result: String? = try await core.respond(
+    inputTokens: requestTokens,
+    localContextCapacity: localModelCapacity,
+    workload: .init(expectedOutputTokens: 512),
+    cloud: { try await generateInCloud() },
+    onDevice: { try await generateLocally() }
+)
+```
+
+Return `nil` from the cloud closure when unavailable. Use `shouldFallback` to classify recoverable provider errors. The same validator and shared budget work with custom providers. [Compiled provider example](Examples/Generator.swift)
 
 ## Stream a response
 
-The Apple adapter streams cumulative snapshots. In a UI, replace the displayed text on each update. Here the task runs to completion and prints the final text.
+Apple streams cumulative snapshots. Replace the displayed text on each update. Once an update is published, the router stays with that provider. Use the complete-response APIs when an answer must pass validation before display.
 
 ```swift
 let streamTask = Task { @MainActor in
@@ -81,58 +134,18 @@ let streamTask = Task { @MainActor in
 try await streamTask.value
 ```
 
-In an app, retain the task handle. If the user taps **Cancel** while generation is running, call `streamTask.cancel()` from that action. The default 60-second deadline covers preflight, generation, and any permitted fallback. [Streaming guide](Sources/AdaptiveModelRouting/AdaptiveModelRouting.docc/StreamingResponses.md) · [Policies and deadlines](Sources/AdaptiveModelRouting/AdaptiveModelRouting.docc/PoliciesAndDeadlines.md)
+Retain the task and call `streamTask.cancel()` on cancellation. The default 60-second deadline covers preflight, generation and recovery. [Streaming guide](Sources/AdaptiveModelRouting/AdaptiveModelRouting.docc/StreamingResponses.md) · [Policies and deadlines](Sources/AdaptiveModelRouting/AdaptiveModelRouting.docc/PoliciesAndDeadlines.md)
 
-## Inspect a result
+## Storage and migration
 
-Use `respondDetailed` when you need to explain a decision or handle input that requires chunking. The Apple convenience method `respond` returns a value or throws. The detailed API also reports availability, the original selection, and the outcome of each foreground attempt.
+The router stores bounded timing and health metadata locally. Validated calls also store verdicts and a digest of the rule identifier. The router saves no prompts or answers. Use `persistence: .memoryOnly` to disable disk storage for a new owner. [Calibration and storage](Sources/AdaptiveModelRouting/AdaptiveModelRouting.docc/CalibrationAndStorage.md) · [Separate opt-in usage reporting](Telemetry/README.md)
 
-```swift
-let result = try await router.respondDetailed(to: "Name a shade tree.", policy: .automatic)
-print(result.decision.reason.rawValue)
-print(result.route as Any)
-print(result.didFallback)
-print(result.attempts)
-```
+**From 0.3.0 to this checkout** — Existing calls retain their default latency policy. Exhaustive switches need the new `RoutingReason` cases `.localFirst`, `.validationHistory`, `.cloudBudgetExhausted` and the `RoutingAttempt.Outcome.rejected` case. Wrappers that store method references may need to forward the new defaulted parameters.
 
-Secondary calibration has its own diagnostics in `lastCalibrationAttempt`. Use `onAttempt` to observe a foreground failure even when the request throws.
+**From 0.1.0** — Automatic routing now uses paired calibration, a 60-second request deadline and a per-app cache directory. Select `.singleProvider` to keep one-provider exploration. Provider closures are escaping and main-actor isolated.
 
-## Configure routing and calibration
+## Verify and contribute
 
-The default `.fastest` preset learns from comparable requests. During paired calibration, both providers may process the same prompt. This uses extra device compute and can spend cloud quota. The router dispatches each provider at most once per request, including calibration and fallback.
+Run `python3 scripts/validate.py` for Debug and Release tests, a consumer build, demo tests, the walkthrough, iOS cross-builds and documentation checks. Automated tests use injected providers. Live Apple inference and device qualification are separate.
 
-Choose `.singleProvider` to disable secondary calls. Permitted fallback can still invoke the other provider, so make sure that retrying an operation is safe if it has side effects. To keep learned timings in memory only, initialize the router with `persistence: .memoryOnly`.
-
-The calibration guide covers presets, sample thresholds, probe intervals, quota pressure, network changes, and storage controls. [Calibration and storage](Sources/AdaptiveModelRouting/AdaptiveModelRouting.docc/CalibrationAndStorage.md) · [Provider call budgets and tests](docs/COST_SAFETY.md)
-
-## Use your own providers
-
-Use `AdaptiveRouter` when your app supplies the inference operations. Keep one router and cache directory per workload. Give it the full local input token count, including instructions and schema, and the actual local context capacity.
-
-```swift
-let result: String? = try await core.respond(
-    inputTokens: requestTokens,
-    localContextCapacity: localModelCapacity,
-    workload: .init(expectedOutputTokens: 512),
-    cloud: { try await generateInCloud() },
-    onDevice: { try await generateLocally() }
-)
-```
-
-Here `core` is your retained `AdaptiveRouter`, and the counts and closures come from your app. Set the actual output limit in your provider. Return `nil` from the cloud closure when it is unavailable. Use `shouldFallback` to classify recoverable provider errors. [Compiled provider example](Examples/Generator.swift)
-
-## Upgrading from 0.1.0
-
-Automatic routing now enables paired calibration by default and selects for measured latency. To keep one-provider exploration, choose `RoutingConfiguration(calibration: .singleProvider)`. The new default deadline is 60 seconds. Wrappers that forward provider closures must accept escaping, main-actor-isolated closures.
-
-The default disk cache now uses a per-app directory, so apps using the old default start with fresh timings. Apps that supply their own directory can reuse compatible caches.
-
-## Verification
-
-Run `python3 scripts/validate.py` for the Debug and Release tests, external consumer build, demo tests, iOS cross-build, and documentation checks. The automated suite uses injected providers. For dated results from the separate native macOS check and the remaining device and PCC checks, see the qualification record. [Validation and sample app](Sources/AdaptiveModelRouting/AdaptiveModelRouting.docc/ValidationAndSample.md) · [Contributing](CONTRIBUTING.md)
-
-For opt-in reporting from a consuming app, see [Package usage reporting](Telemetry/README.md).
-
-## License
-
-MIT. See [LICENSE](LICENSE).
+[Contributing](CONTRIBUTING.md) · [Provider call budgets and tests](docs/COST_SAFETY.md) · [Qualification record](Sources/AdaptiveModelRouting/AdaptiveModelRouting.docc/ValidationAndSample.md) · [MIT license](LICENSE)

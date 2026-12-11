@@ -1,5 +1,11 @@
 # Routing Demo
 
+## Offline walkthrough
+
+Run `swift run --package-path Demo RoutingWalkthrough` from the repository root on macOS 27+. The [console example](Sources/RoutingWalkthrough/main.swift) prints the decision, attempts, returned label and remaining cloud calls for six requests. It uses synthetic answers and in-memory history. Change the labels, threshold or budget to experiment, and update the expected provider sequences alongside them.
+
+## Interactive sample
+
 A native macOS 27 sample with a simple prompt → Run → response flow. Advanced controls expose routing presets, deadlines, simulated cloud faults, diagnostics and profile storage.
 
 ```sh
