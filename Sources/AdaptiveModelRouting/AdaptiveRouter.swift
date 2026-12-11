@@ -149,20 +149,22 @@ public final class AdaptiveRouter {
     /// Chooses a lane using current device history and current network health.
     public func choose(
         inputTokens: Int, localCapacity: Int, now: Date = .now,
-        policy: RoutingPolicy = .automatic, workload: RoutingWorkload = .init(), deadline: RoutingDeadline? = nil
+        policy: RoutingPolicy = .automatic, workload: RoutingWorkload = .init(), deadline: RoutingDeadline? = nil,
+        responseMode: RoutingResponseMode = .complete
     ) -> InferenceRoute {
         decision(inputTokens: inputTokens, localCapacity: localCapacity, now: now,
-            policy: policy, workload: workload, deadline: deadline).route
+            policy: policy, workload: workload, deadline: deadline, responseMode: responseMode).route
     }
 
     /// Explains the current preference without running either provider or changing calibration.
     public func decision(
         inputTokens: Int, localCapacity: Int, now: Date = .now,
         policy: RoutingPolicy = .automatic, workload: RoutingWorkload = .init(),
-        availability: RoutingAvailability = .init(), deadline: RoutingDeadline? = nil
+        availability: RoutingAvailability = .init(), deadline: RoutingDeadline? = nil,
+        responseMode: RoutingResponseMode = .complete
     ) -> RoutingDecision {
         decision(inputTokens: inputTokens, localCapacity: localCapacity, now: now, policy: policy,
-            workload: workload, availability: availability, validationRule: nil, deadline: deadline)
+            workload: workload, availability: availability, validationRule: nil, deadline: deadline, responseMode: responseMode)
     }
 
     /// Previews a validated request without running either provider or the acceptance check.
@@ -172,27 +174,30 @@ public final class AdaptiveRouter {
         availability: RoutingAvailability = .init(), validator: RoutingValidator<Value>
     ) -> RoutingDecision {
         decision(inputTokens: inputTokens, localCapacity: localCapacity, now: now, policy: policy,
-            workload: workload, availability: availability, validationRule: validator.rule, deadline: nil)
+            workload: workload, availability: availability, validationRule: validator.rule, deadline: nil, responseMode: .complete)
     }
 
     /// Shares eligibility and learned evidence between previews and actual dispatch.
     private func decision(inputTokens: Int, localCapacity: Int, now: Date, policy: RoutingPolicy,
-        workload: RoutingWorkload, availability: RoutingAvailability, validationRule: ValidationRule?, deadline: RoutingDeadline?
+        workload: RoutingWorkload, availability: RoutingAvailability, validationRule: ValidationRule?, deadline: RoutingDeadline?,
+        responseMode: RoutingResponseMode
     ) -> RoutingDecision {
         let ready = providerAvailability(availability, now: now)
         return selection(profile: profile, inputTokens: inputTokens, localCapacity: localCapacity,
-            now: now, policy: policy, workload: workload, ready: ready, validationRule: validationRule, deadline: deadline)
+            now: now, policy: policy, workload: workload, ready: ready, validationRule: validationRule,
+            deadline: deadline, responseMode: responseMode)
     }
 
     /// Evaluates either the current evidence or a cold profile for a proposed model change.
     private func selection(profile: PerformanceProfile, inputTokens: Int, localCapacity: Int, now: Date,
         policy: RoutingPolicy, workload: RoutingWorkload, ready: RoutingAvailability, validationRule: ValidationRule?,
-        deadline: RoutingDeadline?
+        deadline: RoutingDeadline?, responseMode: RoutingResponseMode
     ) -> RoutingDecision {
         let decision = profile.executionDecision(inputTokens: inputTokens, localCapacity: localCapacity, connection: connection,
             now: now, configuration: configuration, policy: policy, workload: workload, availability: ready,
             lastCloudUse: calibration.lastCloudUse, lastLocalLearning: lastLocalLearning ?? .distantPast,
-            validationRule: validationRule, conditions: conditions, deadline: deadline, pathReady: pathReady)
+            validationRule: validationRule, conditions: conditions, deadline: deadline, pathReady: pathReady,
+            responseMode: responseMode)
         if policy != .localOnly, cloudBudget?.remainingCalls == 0 {
             return .init(route: decision.route, reason: .cloudBudgetExhausted)
         }
@@ -205,7 +210,7 @@ public final class AdaptiveRouter {
     /// Simulates adapter identity changes without resetting the active workload or cancelling its probes.
     func preview(inputTokens: Int, localContextCapacity: Int, policy: RoutingPolicy, workload: RoutingWorkload,
         availability: RoutingAvailability, validationRule: ValidationRule?, calibrationIdentifier: String?,
-        deadline: RoutingDeadline? = nil
+        deadline: RoutingDeadline? = nil, responseMode: RoutingResponseMode = .complete
     ) -> RoutingPreview {
         let now = Date.now
         let ready = providerAvailability(availability, now: now)
@@ -214,16 +219,17 @@ public final class AdaptiveRouter {
         let evidence = changesIdentity ? PerformanceProfile() : profile
         return plan(profile: evidence, inputTokens: inputTokens, localCapacity: localContextCapacity, now: now,
             policy: policy, workload: workload, ready: ready, validationRule: validationRule,
-            deadline: deadline, previewOnly: true)
+            deadline: deadline, responseMode: responseMode, previewOnly: true)
     }
 
     /// Uses the same selection, capacity and probe checks for previews and request admission.
     private func plan(profile: PerformanceProfile, inputTokens: Int, localCapacity: Int, now: Date,
         policy: RoutingPolicy, workload: RoutingWorkload, ready: RoutingAvailability,
-        validationRule: ValidationRule?, deadline: RoutingDeadline?, previewOnly: Bool
+        validationRule: ValidationRule?, deadline: RoutingDeadline?, responseMode: RoutingResponseMode, previewOnly: Bool
     ) -> RoutingPreview {
         let decision = selection(profile: profile, inputTokens: inputTokens, localCapacity: localCapacity, now: now,
-            policy: policy, workload: workload, ready: ready, validationRule: validationRule, deadline: deadline)
+            policy: policy, workload: workload, ready: ready, validationRule: validationRule,
+            deadline: deadline, responseMode: responseMode)
         let other: InferenceRoute = decision.route == .cloud ? .onDevice : .cloud
         var probe: InferenceRoute?
         if validationRule == nil, other != .cloud || cloudBudget?.permitsCalibration != false {
@@ -282,7 +288,8 @@ public final class AdaptiveRouter {
     /// Executes within the caller's request scope so streaming and preflight share cancellation and diagnostics.
     func performDetailed<Value>(context: RoutingRequestContext, inputTokens: Int, localContextCapacity: Int,
         policy: RoutingPolicy, workload: RoutingWorkload, availability: RoutingAvailability,
-        calibrationIdentifier: String? = nil, cloudReadinessObserved: Bool = true, validator: RoutingValidator<Value>? = nil,
+        calibrationIdentifier: String? = nil, cloudReadinessObserved: Bool = true,
+        responseMode: RoutingResponseMode = .complete, validator: RoutingValidator<Value>? = nil,
         onDecision: ((RoutingDecision) -> Void)? = nil, canFallback: () -> Bool = { true },
         shouldFallback: @escaping @MainActor (InferenceRoute, any Error) -> Bool,
         cloudPermission: @escaping @MainActor (Bool) -> Bool = { _ in true },
@@ -315,7 +322,7 @@ public final class AdaptiveRouter {
         let decisionDate = Date.now
         let request = plan(profile: profile, inputTokens: inputTokens, localCapacity: localContextCapacity, now: decisionDate,
             policy: policy, workload: workload, ready: availability, validationRule: validator?.rule,
-            deadline: context.remainingDeadline, previewOnly: false)
+            deadline: context.remainingDeadline, responseMode: responseMode, previewOnly: false)
         let decision = request.decision
         if case .paired = configuration.calibration, decision.route == .cloud,
            decision.reason == .insufficientEvidence, decision.localEstimate != nil, decision.cloudEstimate == nil {
@@ -617,7 +624,7 @@ public final class AdaptiveRouter {
                     if accepted {
                         profile.record(model: model, tokens: inputTokens, seconds: seconds,
                             connection: snapshot.connection, now: .now, workload: workload, configuration: configuration,
-                            comparisonID: comparisonID)
+                            comparisonID: comparisonID, firstUpdateSeconds: context?.firstUpdateSeconds)
                         if case let .awaitingRead(recovery) = cacheAccess, inputTokens >= 0, seconds > 0 {
                             recovery?.recordSuccess(model, connection: snapshot.connection)
                         }

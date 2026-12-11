@@ -401,6 +401,7 @@ public final class DemoModel {
         case .networkPressure: "Connection is weak or costly"
         case .thermalPressure: "Device is running hot"
         case .providerBusy: "Other model is busy"
+        case .firstUpdate: "Earlier first update"
         case .cloudNetworkRestricted: "Cloud requires unrestricted Wi-Fi or Ethernet"
         case .cloudBudgetExhausted: "Cloud call budget spent"
         case .cloudQuotaConserved: "Preserving cloud quota"

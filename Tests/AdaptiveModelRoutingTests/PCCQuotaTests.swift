@@ -93,6 +93,30 @@ final class PCCQuotaTests: XCTestCase {
         }
     }
 
+    /// Both Apple stream formats collect first updates and reuse them in delivery-specific previews.
+    func testAppleStreamPreviewUsesStreamingHistory() async throws {
+        for format in [2, 3] {
+            let backend = Backend()
+            let core = AdaptiveRouter(monitorConnection: false,
+                configuration: .init(minimumSamples: 1, factors: [.firstUpdate]), persistence: .memoryOnly)
+            let router = FoundationModelsRouter(router: core, options: .init(), backend: backend)
+            _ = try await invoke(router, format: format)
+            await router.waitForCalibration()
+            XCTAssertEqual(backend.routes.count, 2)
+            let preview = format == 2
+                ? try await router.preview(for: "synthetic", responseMode: .streaming)
+                : try await router.preview(for: "synthetic", generating: Summary.self, responseMode: .streaming)
+            XCTAssertEqual(preview.decision.assessment?.localStream?.sampleCount, 1)
+            XCTAssertEqual(preview.decision.assessment?.cloudStream?.sampleCount, 1)
+            let complete = format == 2
+                ? try await router.preview(for: "synthetic")
+                : try await router.preview(for: "synthetic", generating: Summary.self)
+            XCTAssertNil(complete.decision.assessment?.localStream)
+            XCTAssertNil(complete.decision.assessment?.cloudStream)
+            XCTAssertEqual(backend.routes.count, 2)
+        }
+    }
+
     /// A restricted path keeps PCC untouched during previews and all four adapter formats.
     func testNetworkRestrictionSkipsPCCInspection() async throws {
         for format in 0..<4 {

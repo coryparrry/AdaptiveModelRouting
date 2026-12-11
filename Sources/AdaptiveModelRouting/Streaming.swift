@@ -85,7 +85,7 @@ extension AdaptiveRouter {
         var published = false
         return try await performDetailed(context: context, inputTokens: inputTokens, localContextCapacity: localContextCapacity,
             policy: policy, workload: workload, availability: availability, calibrationIdentifier: calibrationIdentifier,
-            cloudReadinessObserved: cloudReadinessObserved,
+            cloudReadinessObserved: cloudReadinessObserved, responseMode: .streaming,
             onDecision: { continuation.yield(.selected($0)) }, canFallback: { !published },
             shouldFallback: shouldFallback, cloudPermission: cloudPermission, localPermission: localPermission,
             onProbeFallback: { value, route in
@@ -115,6 +115,7 @@ extension AdaptiveRouter {
             var last: Value?
             for try await value in source.stream {
                 try context.checkActive()
+                if configuration.factors.contains(.firstUpdate) { context.recordFirstUpdate() }
                 if let continuation {
                     if case .terminated = continuation.yield(.update(value, route: route)) { throw CancellationError() }
                     didPublish()

@@ -64,6 +64,8 @@ public nonisolated enum RoutingReason: String, Sendable {
     case thermalPressure
     /// The other provider has work in flight on this router.
     case providerBusy
+    /// A faster start saved more time than the extra wait for the complete stream.
+    case firstUpdate
     /// The current connection does not meet the configured cloud dispatch requirement.
     case cloudNetworkRestricted
 }
@@ -99,6 +101,8 @@ public nonisolated struct RoutingAttempt: Equatable, Sendable {
     public let route: InferenceRoute
     public let seconds: Double
     public let outcome: Outcome
+    /// Time until the first provider snapshot when first-update measurement was enabled.
+    public let firstUpdateSeconds: Double?
 }
 
 /// Distinguishes a usable result from a caller-owned recovery or availability decision.

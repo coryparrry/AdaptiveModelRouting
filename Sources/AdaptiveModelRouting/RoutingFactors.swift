@@ -15,8 +15,15 @@ public nonisolated struct RoutingFactors: OptionSet, Sendable {
     public static let device = Self(rawValue: 1 << 2)
     /// Prefer an idle provider while this router is still running the other one.
     public static let providerLoad = Self(rawValue: 1 << 3)
+    /// Reward a faster first streaming snapshot after accounting for any delay at completion.
+    public static let firstUpdate = Self(rawValue: 1 << 4)
     /// All supported automatic signals.
-    public static let all: Self = [.deadline, .network, .device, .providerLoad]
+    public static let all: Self = [.deadline, .network, .device, .providerLoad, .firstUpdate]
+}
+
+/// The delivery style being previewed or replayed. Live requests infer this from the API used.
+public nonisolated enum RoutingResponseMode: Sendable {
+    case complete, streaming
 }
 
 /// A hard cloud dispatch constraint, independent of automatic ranking and calibration.
@@ -68,6 +75,9 @@ public nonisolated struct RoutingAssessment: Equatable, Sendable {
     public let networkPressure: Bool
     public let localFit: DeadlineFit?
     public let cloudFit: DeadlineFit?
+    /// Typical first update and completion times from successful comparable streams.
+    public let localStream: StreamTiming?
+    public let cloudStream: StreamTiming?
     /// True when adaptive signals suppress otherwise optional calibration.
     public let defersCalibration: Bool
 }
@@ -84,7 +94,7 @@ extension RoutingDeadline {
 extension RoutingAssessment {
     /// Compares the bounded sample windows without fitting a distribution to small or skewed histories.
     static func evaluate(configuration: RoutingConfiguration, conditions: RoutingConditions,
-        connection: PerformanceProfile.Connection, deadline: RoutingDeadline,
+        connection: PerformanceProfile.Connection, deadline: RoutingDeadline, responseMode: RoutingResponseMode,
         local: [PerformanceProfile.Sample], cloud: [PerformanceProfile.Sample]) -> Self? {
         let factors = configuration.factors
         guard !factors.isEmpty else { return nil }
@@ -100,12 +110,16 @@ extension RoutingAssessment {
         let localFit = fit(local)
         let cloudFit = fit(cloud)
         let atRisk = localFit?.majority == false || cloudFit?.majority == false
+        let streaming = factors.contains(.firstUpdate) && responseMode == .streaming
         return .init(conditions: conditions, networkPressure: network, localFit: localFit, cloudFit: cloudFit,
+            localStream: streaming ? StreamTiming(local, minimum: configuration.minimumSamples) : nil,
+            cloudStream: streaming ? StreamTiming(cloud, minimum: configuration.minimumSamples) : nil,
             defersCalibration: network || device || busy || atRisk)
     }
 
     /// Apply explicit priorities only after policy, readiness, capacity, backoff and validation.
-    func preference(factors: RoutingFactors) -> (InferenceRoute, RoutingReason)? {
+    func preference(configuration: RoutingConfiguration, baseline: RoutingDecision) -> (InferenceRoute, RoutingReason)? {
+        let factors = configuration.factors
         if let localFit, let cloudFit, localFit.majority != cloudFit.majority {
             return (localFit.majority ? .onDevice : .cloud, .deadlineFit)
         }
@@ -114,6 +128,6 @@ extension RoutingAssessment {
         if factors.contains(.providerLoad), conditions.localBusy != conditions.cloudBusy {
             return (conditions.localBusy ? .cloud : .onDevice, .providerBusy)
         }
-        return nil
+        return streamPreference(configuration: configuration, baseline: baseline)
     }
 }

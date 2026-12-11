@@ -67,6 +67,8 @@ public nonisolated struct RoutingConfiguration: Sendable {
     public let factors: RoutingFactors
     /// Restricts cloud dispatches across all policies and all providers.
     public let cloudNetwork: RoutingCloudNetwork
+    /// Minimum first-update advantage after subtracting any extra completion time, in seconds.
+    public let minimumFirstUpdateSavingSeconds: TimeInterval
 
     /// Chooses the lowest weighted latency after calibration, without margins or variability penalties.
     public static var fastest: Self { .init() }
@@ -98,10 +100,12 @@ public nonisolated struct RoutingConfiguration: Sendable {
         variabilityAllowance: Double = 0, requestDeadline: RoutingDeadline = .after(.seconds(60)),
         calibration: RoutingCalibration = .paired(), conserveCloudQuota: Bool = true,
         predictionHalfLife: TimeInterval = 300,
-        factors: RoutingFactors = [], cloudNetwork: RoutingCloudNetwork = .any
+        factors: RoutingFactors = [], cloudNetwork: RoutingCloudNetwork = .any,
+        minimumFirstUpdateSavingSeconds: TimeInterval = 0.1
     ) {
         precondition(localResponseReserve >= 0)
         precondition(minimumLocalSavingSeconds.isFinite && minimumLocalSavingSeconds >= 0)
+        precondition(minimumFirstUpdateSavingSeconds.isFinite && minimumFirstUpdateSavingSeconds >= 0)
         precondition(minimumLocalSavingFraction.isFinite && (0...1).contains(minimumLocalSavingFraction))
         precondition(slowCloudAfter > .zero)
         precondition(minimumSamples > 0 && predictionSampleLimit >= minimumSamples && predictionSampleLimit <= 128)
@@ -133,6 +137,7 @@ public nonisolated struct RoutingConfiguration: Sendable {
         self.predictionHalfLife = predictionHalfLife
         self.factors = factors
         self.cloudNetwork = cloudNetwork
+        self.minimumFirstUpdateSavingSeconds = minimumFirstUpdateSavingSeconds
     }
 
     /// Overrides selected preset values while retaining validation and all unspecified settings.
@@ -145,7 +150,8 @@ public nonisolated struct RoutingConfiguration: Sendable {
         sampleLifetime: TimeInterval? = nil, variabilityAllowance: Double? = nil,
         requestDeadline: RoutingDeadline? = nil, calibration: RoutingCalibration? = nil,
         conserveCloudQuota: Bool? = nil, predictionHalfLife: TimeInterval? = nil,
-        factors: RoutingFactors? = nil, cloudNetwork: RoutingCloudNetwork? = nil
+        factors: RoutingFactors? = nil, cloudNetwork: RoutingCloudNetwork? = nil,
+        minimumFirstUpdateSavingSeconds: TimeInterval? = nil
     ) {
         self.init(localResponseReserve: localResponseReserve ?? preset.localResponseReserve,
             minimumLocalSavingSeconds: minimumLocalSavingSeconds ?? preset.minimumLocalSavingSeconds,
@@ -163,6 +169,7 @@ public nonisolated struct RoutingConfiguration: Sendable {
             calibration: calibration ?? preset.calibration,
             conserveCloudQuota: conserveCloudQuota ?? preset.conserveCloudQuota,
             predictionHalfLife: predictionHalfLife ?? preset.predictionHalfLife,
-            factors: factors ?? preset.factors, cloudNetwork: cloudNetwork ?? preset.cloudNetwork)
+            factors: factors ?? preset.factors, cloudNetwork: cloudNetwork ?? preset.cloudNetwork,
+            minimumFirstUpdateSavingSeconds: minimumFirstUpdateSavingSeconds ?? preset.minimumFirstUpdateSavingSeconds)
     }
 }

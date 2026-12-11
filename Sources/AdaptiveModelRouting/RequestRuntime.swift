@@ -32,6 +32,7 @@ final class RoutingRequestContext {
     private let observer: ((RoutingAttempt) -> Void)?
     private let now: () -> ContinuousClock.Instant
     private(set) var attempts: [RoutingAttempt] = []
+    private(set) var firstUpdateSeconds: TimeInterval?
     var onAbort: (() -> Void)?
     var onWorkerFinished: (() -> Void)?
 
@@ -70,7 +71,14 @@ final class RoutingRequestContext {
     /// Starts timing only an inference operation, not tokenization or unavailable-provider checks.
     func begin(_ route: InferenceRoute) throws {
         try checkActive()
+        firstUpdateSeconds = nil
         attempt = (route, now())
+    }
+
+    /// Times the first observed provider snapshot, including hidden probes, without retaining content.
+    func recordFirstUpdate() {
+        guard firstUpdateSeconds == nil, let attempt else { return }
+        firstUpdateSeconds = seconds(since: attempt.started)
     }
 
     /// Drops a fallback wait when its optional worker declined before invoking any provider.
@@ -80,7 +88,8 @@ final class RoutingRequestContext {
     func finishAttempt(_ outcome: RoutingAttempt.Outcome) {
         guard active, let attempt else { return }
         self.attempt = nil
-        let event = RoutingAttempt(route: attempt.route, seconds: seconds(since: attempt.started), outcome: outcome)
+        let event = RoutingAttempt(route: attempt.route, seconds: seconds(since: attempt.started), outcome: outcome,
+            firstUpdateSeconds: firstUpdateSeconds)
         attempts.append(event)
         observer?(event)
     }

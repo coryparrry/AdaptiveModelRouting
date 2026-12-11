@@ -23,6 +23,8 @@ public nonisolated struct PerformanceProfile: Codable, Sendable {
         public let model: InferenceRoute
         public let tokens: Int
         public let seconds: Double
+        /// First provider snapshot for a successful, measured stream. Absent in older histories.
+        public let firstUpdateSeconds: TimeInterval?
         public let connection: Connection
         public let date: Date
         /// Missing metadata in older caches represents fresh sessions with unspecified output size.
@@ -64,11 +66,11 @@ public nonisolated struct PerformanceProfile: Codable, Sendable {
         inputTokens: Int, localCapacity: Int, connection: Connection, now: Date,
         configuration: RoutingConfiguration = .fastest,
         policy: RoutingPolicy = .automatic, workload: RoutingWorkload = .init(), lastCloudUse: Date? = nil,
-        conditions: RoutingConditions = .init(), deadline: RoutingDeadline? = nil
+        conditions: RoutingConditions = .init(), deadline: RoutingDeadline? = nil, responseMode: RoutingResponseMode = .complete
     ) -> InferenceRoute {
         decision(inputTokens: inputTokens, localCapacity: localCapacity, connection: connection,
             now: now, configuration: configuration, policy: policy, workload: workload, lastCloudUse: lastCloudUse,
-            conditions: conditions, deadline: deadline).route
+            conditions: conditions, deadline: deadline, responseMode: responseMode).route
     }
 
     /// Explains request constraints, availability, health, calibration and predicted-latency decisions.
@@ -76,11 +78,12 @@ public nonisolated struct PerformanceProfile: Codable, Sendable {
         inputTokens: Int, localCapacity: Int, connection: Connection, now: Date,
         configuration: RoutingConfiguration = .fastest, policy: RoutingPolicy = .automatic,
         workload: RoutingWorkload = .init(), availability: RoutingAvailability = .init(), lastCloudUse: Date? = nil,
-        conditions: RoutingConditions = .init(), deadline: RoutingDeadline? = nil
+        conditions: RoutingConditions = .init(), deadline: RoutingDeadline? = nil, responseMode: RoutingResponseMode = .complete
     ) -> RoutingDecision {
         executionDecision(inputTokens: inputTokens, localCapacity: localCapacity, connection: connection, now: now,
             configuration: configuration, policy: policy, workload: workload, availability: availability,
-            lastCloudUse: lastCloudUse, lastLocalLearning: nil, conditions: conditions, deadline: deadline)
+            lastCloudUse: lastCloudUse, lastLocalLearning: nil, conditions: conditions, deadline: deadline,
+            responseMode: responseMode)
     }
 
     /// Includes owner-managed local learning permission without changing the standalone prediction contract.
@@ -88,7 +91,7 @@ public nonisolated struct PerformanceProfile: Codable, Sendable {
         configuration: RoutingConfiguration, policy: RoutingPolicy, workload: RoutingWorkload,
         availability: RoutingAvailability, lastCloudUse: Date?, lastLocalLearning: Date?,
         validationRule: ValidationRule? = nil, conditions: RoutingConditions = .init(),
-        deadline: RoutingDeadline? = nil, pathReady: Bool = true
+        deadline: RoutingDeadline? = nil, pathReady: Bool = true, responseMode: RoutingResponseMode = .complete
     ) -> RoutingDecision {
         let availability = availability.restricted(to: policy, conserveQuota: configuration.conserveCloudQuota)
         if policy != .localOnly, !configuration.cloudNetwork.permits(connection, pathReady: pathReady) {
@@ -127,9 +130,9 @@ public nonisolated struct PerformanceProfile: Codable, Sendable {
             inputTokens: inputTokens, workload: workload, connection: connection, now: now,
             configuration: configuration, lastCloudUse: lastCloudUse, lastLocalLearning: lastLocalLearning)
         guard let assessment = RoutingAssessment.evaluate(configuration: configuration, conditions: conditions,
-            connection: connection, deadline: deadline ?? configuration.requestDeadline,
+            connection: connection, deadline: deadline ?? configuration.requestDeadline, responseMode: responseMode,
             local: localSamples, cloud: cloudSamples) else { return base }
-        let (route, reason) = assessment.preference(factors: configuration.factors) ?? (base.route, base.reason)
+        let (route, reason) = assessment.preference(configuration: configuration, baseline: base) ?? (base.route, base.reason)
         return .init(route: route, reason: reason, localEstimate: base.localEstimate,
             cloudEstimate: base.cloudEstimate, assessment: assessment)
     }
@@ -236,15 +239,16 @@ public nonisolated struct PerformanceProfile: Codable, Sendable {
     public mutating func record(
         model: InferenceRoute, tokens: Int, seconds: Double,
         connection: Connection, now: Date, workload: RoutingWorkload = .init(),
-        configuration: RoutingConfiguration = .fastest
+        configuration: RoutingConfiguration = .fastest, firstUpdateSeconds: TimeInterval? = nil
     ) {
         record(model: model, tokens: tokens, seconds: seconds, connection: connection, now: now,
-            workload: workload, configuration: configuration, comparisonID: nil)
+            workload: workload, configuration: configuration, comparisonID: nil, firstUpdateSeconds: firstUpdateSeconds)
     }
 
     /// Records matched successful lanes in either completion order, retaining the comparison on the cloud sample.
     mutating func record(model: InferenceRoute, tokens: Int, seconds: Double, connection: Connection,
-        now: Date, workload: RoutingWorkload, configuration: RoutingConfiguration, comparisonID: UUID?
+        now: Date, workload: RoutingWorkload, configuration: RoutingConfiguration, comparisonID: UUID?,
+        firstUpdateSeconds: TimeInterval? = nil
     ) {
         guard seconds.isFinite, seconds > 0, tokens >= 0 else { return }
         failures.removeAll { $0.model == model && (model == .onDevice || $0.connection == connection) }
@@ -254,7 +258,8 @@ public nonisolated struct PerformanceProfile: Codable, Sendable {
         let matched = comparisonID.flatMap { id in samples.lastIndex { $0.comparisonID == id && $0.model != model } }
         let localSeconds = model == .cloud ? matched.map { samples[$0].seconds } : nil
         if model == .onDevice, let matched { samples[matched].localComparisonSeconds = seconds }
-        samples.append(Sample(model: model, tokens: tokens, seconds: seconds, connection: connection,
+        let first = firstUpdateSeconds.flatMap { $0 >= 0 && $0 <= seconds ? $0 : nil }
+        samples.append(Sample(model: model, tokens: tokens, seconds: seconds, firstUpdateSeconds: first, connection: connection,
             date: now, workload: workload, comparisonID: comparisonID, localComparisonSeconds: localSeconds))
         trimSamples(for: model)
     }
