@@ -30,7 +30,7 @@ Apple-model mode uses the device’s model and requires a supported configuratio
 
 ## On-device qualification, 11 December 2026
 
-On macOS 27.3, the Release library from `b2a6e7f` previewed a synthetic receipt with a two-field `@Generable` schema. The local tokenizer counted 148 input tokens against a usable input limit of 7,792. With `.localOnly`, memory-only storage and a zero-call cloud budget, one generation returned the expected item count and total in pence. A second generation used a validator that always returns false. It threw `RoutingValidationError` and left the profile with one accepted timing. No cloud call ran.
+On macOS 27.3, the Release library from `defb797` previewed a synthetic receipt with a two-field `@Generable` schema. The local tokenizer counted 148 input tokens against a usable input limit of 7,792. With `.localOnly`, memory-only storage and a zero-call cloud budget, one generation returned the expected item count and total in pence. A second generation used a validator that always returns false. It threw `RoutingValidationError` and left the profile with one accepted timing. No cloud call ran.
 
 These observations cover one Mac and one synthetic input. They do not establish general model accuracy, live PCC behavior or performance on an iPhone.
 

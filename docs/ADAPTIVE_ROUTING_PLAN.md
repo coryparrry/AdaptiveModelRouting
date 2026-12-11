@@ -25,14 +25,16 @@ Exercise cross-router contention and call counts, policy and quota combinations,
 
 - Added shared allowances, content-free verdict history, real request previews, a six-request offline walkthrough and integration guidance. All controls are opt-in. No pricing or billing assumptions are built in.
 - The admission regression first failed for both automatic and cloud-required requests. An already admitted cloud probe now finishes when another request encounters an empty allowance. Explicit quota pressure still cancels optional work.
+- One independent review of `5204611` found two additional cases. An explicit cloud withdrawal at the budget limit could be missed, and a rejection without a timing could appear persisted after unlock. Both reproduced in new tests before implementation changes. The fixes in `defb797` distinguish uninspected PCC readiness from withdrawal and count pending verdicts until the next successful write.
 - Audited historical fixes for hard policy, workload matching, quota, consent and release staging. Existing matrices cover routing. Added 486 consent sequences and 16 draft combinations to the prior directed tests.
 
 ### Evidence
 
-- `python3 scripts/validate.py --artifacts .build/adaptive-verification` passed all 13 stages, including 282 package tests per configuration, 39 Python tests, 19 demo tests, both iOS cross-builds, the external consumer, walkthrough and DocC. The new matrices cover 432 validation and 720 preview combinations.
-- `python3 scripts/test_cost_mutations.py --artifacts .build/adaptive-mutations --timeout 360` detected all 33 deliberately broken guards. Both isolated baselines passed.
+- `python3 scripts/validate.py --artifacts .build/final-verification` passed all 13 stages, including 284 package tests per configuration, 39 Python tests, 19 demo tests, both iOS cross-builds, the external consumer, walkthrough and DocC. The new matrices cover 432 validation and 720 preview combinations.
+- `python3 scripts/test_cost_mutations.py --artifacts .build/final-mutations --timeout 360` detected all 35 deliberately broken guards. Both isolated baselines passed.
+- `swift test --jobs 2 --scratch-path .build/final-coverage --enable-code-coverage` passed. The compiler reported 2,392 of 2,586 routing-library lines covered (92.5%), including the Apple adapter. The offline tests replace live provider operations with fixtures.
 - `node --test Telemetry/Worker/worker.test.mjs` passed four tests. No collector was contacted.
-- A temporary SwiftPM mirror tagged `v0.4.0` resolved and compiled the single-import Release consumer at `0574818`. No version or tag changed in the project.
+- A temporary SwiftPM mirror tagged `v0.4.0` resolved and compiled the single-import Release consumer at `defb797`. No version or tag changed in the project.
 - The local-only macOS 27.3 receipt check accepted the exact expected fields, rejected a second response under a failing rule and recorded one timing. See the DocC qualification record.
 
 ### Remaining release work
