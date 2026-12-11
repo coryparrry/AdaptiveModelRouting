@@ -119,7 +119,21 @@ public final class AdaptiveRouter {
             minimumLocalSavingSeconds: preset.minimumLocalSavingSeconds,
             minimumLocalSavingFraction: preset.minimumLocalSavingFraction,
             minimumSamples: preset.minimumSamples, predictionSampleLimit: preset.predictionSampleLimit,
-            variabilityAllowance: preset.variabilityAllowance)
+            variabilityAllowance: preset.variabilityAllowance,
+            minimumFirstUpdateSavingSeconds: preset.minimumFirstUpdateSavingSeconds)
+    }
+
+    /// Changes selection thresholds and factors without replacing this workload or its safety settings.
+    /// When both configurations use pairing, adopt the new cadence and keep the current probe timeout.
+    /// The existing calibration mode, cloud restrictions, budget, pacing and request deadline stay in force.
+    public func applySelectionPreset(_ preset: RoutingConfiguration) {
+        calibration.cancel()
+        updateSelectionThresholds(from: preset)
+        var schedule = configuration.calibration
+        if case .paired(_, let timeout) = schedule, case .paired(let frequency, _) = preset.calibration {
+            schedule = .paired(refreshEvery: frequency, timeout: timeout)
+        }
+        configuration = .init(customizing: configuration, calibration: schedule, factors: preset.factors)
     }
 
     /// Captures coarse path identity and request generation without retaining network names.
@@ -142,8 +156,10 @@ public final class AdaptiveRouter {
         let (lowPower, thermal) = factors.contains(.device) ? deviceConditions() : (false, false)
         let weak = factors.contains(.network) &&
             (lastNativePath?.linkQuality == .minimal || lastNativePath?.isUltraConstrained == true)
+        let load = factors.contains(.providerLoad)
         return .init(lowPowerMode: lowPower, thermalPressure: thermal, weakLink: weak,
-            localBusy: activeCalls[.onDevice, default: 0] > 0, cloudBusy: activeCalls[.cloud, default: 0] > 0)
+            localBusy: load && activeCalls[.onDevice, default: 0] > 0,
+            cloudBusy: load && activeCalls[.cloud, default: 0] > 0)
     }
 
     /// Chooses a lane using current device history and current network health.
@@ -377,7 +393,7 @@ public final class AdaptiveRouter {
                         // Another request or a power change can make a queued probe unnecessary.
                         let current = self.conditions
                         guard !current.lowPowerMode, !current.thermalPressure, !current.weakLink,
-                              self.activeCalls[route, default: 0] == 0 else { return nil }
+                              !(route == .cloud ? current.cloudBusy : current.localBusy) else { return nil }
                         if route == .cloud {
                             guard cloudPermission(true),
                                   self.calibration.permitsOptionalCloud(interval: self.configuration.cloudRetryInterval) else { return nil }
@@ -615,10 +631,10 @@ public final class AdaptiveRouter {
                 try context?.checkActive()
                 if model == .cloud && !allowsCloudOnCurrentNetwork { throw RoutingCloudNetwork.Restricted() }
                 if model == .cloud { try cloudBudget?.consume(calibration: isCalibration) }
-                let trackLoad = configuration.factors.contains(.providerLoad)
-                if trackLoad { activeCalls[model, default: 0] += 1 }
-                defer { if trackLoad { activeCalls[model, default: 0] -= 1 } }
-                if !configuration.factors.isDisjoint(with: [.deadline, .firstUpdate]) { context?.recordDispatch() }
+                // A later preset can opt into occupancy while this operation is suspended.
+                activeCalls[model, default: 0] += 1
+                defer { activeCalls[model, default: 0] -= 1 }
+                context?.recordDispatch(factors: configuration.factors)
                 return try await operation()
             } onCancel: {
                 slowWatch?.cancel()

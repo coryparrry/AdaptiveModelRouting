@@ -30,6 +30,7 @@ final class RoutingRequestContext {
     private var termination: (any Error)?
     private var attempt: (route: InferenceRoute, started: ContinuousClock.Instant)?
     private var dispatchedAt: ContinuousClock.Instant?
+    private var measureFirstUpdate = false
     private let observer: ((RoutingAttempt) -> Void)?
     private let now: () -> ContinuousClock.Instant
     private(set) var attempts: [RoutingAttempt] = []
@@ -75,16 +76,20 @@ final class RoutingRequestContext {
         try checkActive()
         firstUpdateSeconds = nil
         dispatchedAt = nil
+        measureFirstUpdate = false
         attempt = (route, now())
     }
 
     /// Separates the provider's available budget from time spent admitting the attempt.
-    func recordDispatch() { dispatchedAt = now() }
+    func recordDispatch(factors: RoutingFactors) {
+        measureFirstUpdate = factors.contains(.firstUpdate)
+        if measureFirstUpdate || factors.contains(.deadline) { dispatchedAt = now() }
+    }
 
     /// Times the first observed provider snapshot, including hidden probes, without retaining content.
     func recordFirstUpdate() {
-        guard firstUpdateSeconds == nil, let attempt else { return }
-        firstUpdateSeconds = seconds(since: dispatchedAt ?? attempt.started)
+        guard measureFirstUpdate, firstUpdateSeconds == nil, let dispatchedAt else { return }
+        firstUpdateSeconds = seconds(since: dispatchedAt)
     }
 
     /// Drops a fallback wait when its optional worker declined before invoking any provider.

@@ -30,3 +30,5 @@ try await classify(4, local: "unknown", cloud: "personal", expected: [.cloud])
 try await classify(5, local: "other", cloud: "other", expected: [.onDevice])
 try await classify(6, local: "work", cloud: "work", expected: [], policy: .cloudRequired)
 precondition(budget.usedCalls == 3 && !router.isCalibrating)
+
+replayRoutingConditions()

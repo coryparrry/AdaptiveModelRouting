@@ -28,6 +28,7 @@ public enum DemoPolicy: String, CaseIterable, Identifiable, Sendable {
 /// Lets the sample select presets without duplicating their tuning values.
 public enum DemoPreset: String, CaseIterable, Identifiable, Sendable {
     case fastest = "Fastest"
+    case adaptive = "Adaptive"
     case balanced = "Balanced"
     case quality = "Quality first"
     case latency = "Latency first"
@@ -36,9 +37,29 @@ public enum DemoPreset: String, CaseIterable, Identifiable, Sendable {
     var value: RoutingConfiguration {
         switch self {
         case .fastest: .fastest
+        case .adaptive: .adaptive
         case .balanced: .balanced
         case .quality: .qualityFirst
         case .latency: .latencyFirst
+        }
+    }
+}
+
+/// Supplies coarse fixture paths without inspecting or changing the Mac's network.
+public enum DemoConnection: String, CaseIterable, Identifiable, Sendable {
+    case wifi = "Wi-Fi"
+    case hotspot = "Personal hotspot"
+    case lowData = "Low Data Mode"
+    case offline = "Offline"
+    public var id: String { rawValue }
+
+    /// Exercises cost, data restrictions and offline behavior separately.
+    var path: PerformanceProfile.Connection {
+        switch self {
+        case .wifi: .init(kind: .wifi)
+        case .hotspot: .init(kind: .wifi, expensive: true)
+        case .lowData: .init(kind: .wifi, constrained: true)
+        case .offline: .init(kind: .offline)
         }
     }
 }
@@ -58,6 +79,7 @@ public struct DemoAttempt: Identifiable, Sendable {
     public let route: String
     public let outcome: String
     public let duration: String
+    public let firstUpdate: String?
 }
 
 /// Keeps disk opt-in independent for simulated and Apple workloads.
@@ -112,7 +134,14 @@ public final class DemoModel {
         didSet {
             guard preset != oldValue else { return }
             cancel()
-            activeRouter.updateSelectionThresholds(from: preset.value)
+            activeRouter.applySelectionPreset(preset.value)
+        }
+    }
+    public var simulatedConnection: DemoConnection = .wifi {
+        didSet {
+            guard simulatedConnection != oldValue else { return }
+            if mode == .simulated { cancel() }
+            simulatedOwner.router.updateConnection(simulatedConnection.path)
         }
     }
     public var fault: DemoFault = .none
@@ -182,7 +211,8 @@ public final class DemoModel {
         let observer: (RoutingAttempt) -> Void = { [weak self] attempt in
             guard let self, self.generation == token else { return }
             self.attempts.append(.init(route: Self.routeName(attempt.route), outcome: attempt.outcome.rawValue,
-                duration: String(format: "%.3f s", attempt.seconds)))
+                duration: String(format: "%.3f s", attempt.seconds),
+                firstUpdate: attempt.firstUpdateSeconds.map { String(format: "%.3f s", $0) }))
         }
         task = Task { @MainActor [weak self] in
             guard let self, self.generation == token, !Task.isCancelled else { return }
@@ -301,7 +331,7 @@ public final class DemoModel {
     private func enterMode() {
         clearDisplayedRequest()
         status = "Ready"
-        activeRouter.updateSelectionThresholds(from: preset.value)
+        activeRouter.applySelectionPreset(preset.value)
         if persistCalibration && activeRouter.persistence == .memoryOnly {
             do { try activeRouter.setPersistence(.disk) }
             catch { errorMessage = error.localizedDescription }
@@ -325,8 +355,10 @@ public final class DemoModel {
         case .apple:
             return makeAppleOwner(cacheRoot.appendingPathComponent("apple"), configuration, persistence)
         case .simulated:
-            return .fixture(cacheRoot: cacheRoot.appendingPathComponent("simulated"),
+            let fixture = DemoRoutingOwner.fixture(cacheRoot: cacheRoot.appendingPathComponent("simulated"),
                 configuration: configuration, persistence: persistence)
+            fixture.router.updateConnection(simulatedConnection.path)
+            return fixture
         }
     }
 

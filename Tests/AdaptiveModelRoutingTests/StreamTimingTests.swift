@@ -187,6 +187,7 @@ final class StreamTimingTests: XCTestCase {
         let context = try RoutingRequestContext(deadline: .unlimited, now: { clock }, observer: nil)
         for route in [InferenceRoute.cloud, .onDevice] {
             try context.begin(route)
+            context.recordDispatch(factors: [.firstUpdate])
             XCTAssertNil(context.firstUpdateSeconds)
             clock = clock.advanced(by: .milliseconds(125))
             context.recordFirstUpdate()

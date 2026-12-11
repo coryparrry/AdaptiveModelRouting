@@ -35,6 +35,32 @@ final class DemoModelTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.path))
     }
 
+    /// The native controls exercise actual automatic selection and report the first streaming update.
+    func testAdaptiveConnectionControlAndPresetSwitch() async {
+        for connection in [DemoConnection.hotspot, .lowData] {
+            let (model, root) = model()
+            defer { try? FileManager.default.removeItem(at: root) }
+            model.preset = .adaptive
+            model.policy = .automatic
+            model.simulatedConnection = connection
+            model.start()
+            await model.waitUntilFinished()
+            XCTAssertEqual(model.attempts.map(\.route), ["On device"])
+            XCTAssertNotNil(model.attempts.first?.firstUpdate)
+            XCTAssertEqual(model.selectionReason, "Connection is weak or costly")
+            XCTAssertEqual(model.sampleCount, 1)
+            XCTAssertFalse(model.activeRouter.isCalibrating)
+            model.mode = .apple
+            XCTAssertFalse(model.activeRouter.snapshot().connection.expensive)
+            XCTAssertFalse(model.activeRouter.snapshot().connection.constrained)
+            model.preset = .fastest
+            model.mode = .simulated
+            XCTAssertEqual(model.sampleCount, 1)
+            XCTAssertTrue(model.activeRouter.configuration.factors.isEmpty)
+            XCTAssertEqual(model.activeRouter.snapshot().connection, connection.path)
+        }
+    }
+
     /// Apple mode can complete a fixture request without initializing the Apple model service.
     func testAppleModeUsesInjectedProvider() async {
         let (model, root) = model()

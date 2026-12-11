@@ -174,4 +174,53 @@ final class AdaptiveConditionsTests: XCTestCase {
         XCTAssertEqual(result.route, .onDevice)
         XCTAssertNil(router.lastCalibrationAttempt)
     }
+
+    /// Changing preferences cannot loosen admission, increase the probe timeout or enable paired work.
+    func testApplyingPresetsPreservesExecutionBoundaries() async throws {
+        for paired in [false, true] {
+            let original = RoutingConfiguration(requestDeadline: .after(.seconds(7)),
+                calibration: paired ? .paired(refreshEvery: 3, timeout: .seconds(2)) : .singleProvider,
+                cloudNetwork: .unrestrictedWiFiOrWired)
+            let budget = RoutingCloudBudget(maximumCalls: 3)
+            let router = AdaptiveRouter(monitorConnection: false, configuration: original,
+                persistence: .memoryOnly, cloudBudget: budget)
+            router.updateConnection(.init(kind: .wifi))
+            _ = try await router.respond(inputTokens: 100, localContextCapacity: 500,
+                policy: .cloudRequired, cloud: { "once" }, onDevice: { "unused" })
+            router.updateSelectionThresholds(from: .adaptive)
+            XCTAssertTrue(router.configuration.factors.isEmpty)
+            XCTAssertEqual(router.configuration.calibration, original.calibration)
+            for preset in [RoutingConfiguration.adaptive, .qualityFirst, .balanced, .fastest] {
+                router.applySelectionPreset(preset)
+                XCTAssertEqual(router.configuration.factors, preset.factors)
+                XCTAssertEqual(router.configuration.minimumSamples, preset.minimumSamples)
+                XCTAssertEqual(router.configuration.requestDeadline, original.requestDeadline)
+                XCTAssertEqual(router.configuration.cloudNetwork, original.cloudNetwork)
+                let frequency = preset.factors.isEmpty ? 1 : 10
+                XCTAssertEqual(router.configuration.calibration,
+                    paired ? .paired(refreshEvery: frequency, timeout: .seconds(2)) : .singleProvider)
+                XCTAssertEqual(router.profile.samples.count, 1)
+                XCTAssertEqual(router.cloudBudget?.remainingCalls, 2)
+            }
+            router.updateConnection(.init(kind: .cellular))
+            XCTAssertNil(router.preview(inputTokens: 100, localContextCapacity: 500, policy: .cloudRequired).firstRoute)
+        }
+    }
+
+    /// An operation that started before a preset change still occupies its lane until it returns.
+    func testEnablingLoadDuringAnActiveCall() async throws {
+        let router = owner(configuration: .fastest)
+        let gate = ControlledRoutingProvider()
+        defer { gate.release() }
+        let request = Task {
+            try await router.respond(inputTokens: 100, localContextCapacity: 500, policy: .cloudRequired,
+                cloud: { await gate.call() }, onDevice: { "local" })
+        }
+        await gate.started.wait()
+        router.applySelectionPreset(.adaptive)
+        XCTAssertEqual(router.decision(inputTokens: 100, localCapacity: 500).reason, .providerBusy)
+        gate.release()
+        _ = try await request.value
+        XCTAssertEqual(router.decision(inputTokens: 100, localCapacity: 500).assessment?.conditions.cloudBusy, false)
+    }
 }

@@ -115,7 +115,7 @@ extension AdaptiveRouter {
             var last: Value?
             for try await value in source.stream {
                 try context.checkActive()
-                if configuration.factors.contains(.firstUpdate) { context.recordFirstUpdate() }
+                context.recordFirstUpdate()
                 if let continuation {
                     if case .terminated = continuation.yield(.update(value, route: route)) { throw CancellationError() }
                     didPublish()

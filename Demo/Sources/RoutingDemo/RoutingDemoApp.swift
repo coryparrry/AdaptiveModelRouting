@@ -114,12 +114,19 @@ struct RoutingDemoView: View {
             }
             .disabled(model.isRunning)
             if model.mode == .simulated {
+                Picker("Simulated connection", selection: $model.simulatedConnection) {
+                    ForEach(DemoConnection.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .disabled(model.isRunning)
+                .accessibilityIdentifier("simulated-connection")
                 Picker("Simulated cloud fault", selection: $model.fault) {
                     ForEach(DemoFault.allCases) { Text($0.rawValue).tag($0) }
                 }
                 .disabled(model.isRunning || model.policy == .local)
                 .accessibilityIdentifier("simulated-fault")
-                Text("Choose Automatic to try fallback. Reset calibration to clear previous failure backoff.")
+                Text(model.preset == .adaptive
+                    ? "Choose Automatic and try a personal hotspot to see the device take priority."
+                    : "Choose Automatic to try fallback. Reset calibration to clear previous failure backoff.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Divider()
@@ -138,7 +145,11 @@ struct RoutingDemoView: View {
                         Text(attempt.route).frame(width: 95, alignment: .leading)
                         Text(attempt.outcome).foregroundStyle(.secondary)
                         Spacer()
-                        Text(attempt.duration).monospacedDigit()
+                        if let first = attempt.firstUpdate {
+                            Text("First \(first) · Total \(attempt.duration)").monospacedDigit()
+                        } else {
+                            Text(attempt.duration).monospacedDigit()
+                        }
                     }
                 }
             }
