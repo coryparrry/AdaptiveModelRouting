@@ -5,6 +5,12 @@ import Synchronization
 public nonisolated enum RoutingDeadline: Equatable, Sendable {
     case after(Duration)
     case unlimited
+
+    /// Keep the synchronous planning check identical to admission before preflight.
+    var validationError: RoutingRequestError? {
+        if case .after(let duration) = self, duration <= .zero { return .invalidDeadline }
+        return nil
+    }
 }
 
 /// Request-control failures are distinct from provider failures and never authorize deadline fallback.
@@ -29,23 +35,32 @@ final class RoutingRequestContext {
     private var active = true
     private var termination: (any Error)?
     private var attempt: (route: InferenceRoute, started: ContinuousClock.Instant)?
+    private var dispatchedAt: ContinuousClock.Instant?
+    private var measureFirstUpdate = false
     private let observer: ((RoutingAttempt) -> Void)?
     private let now: () -> ContinuousClock.Instant
     private(set) var attempts: [RoutingAttempt] = []
+    private(set) var firstUpdateSeconds: TimeInterval?
+    var onDeadlineOutcome: ((InferenceRoute, DeadlineHistory.Outcome) -> Void)?
     var onAbort: (() -> Void)?
     var onWorkerFinished: (() -> Void)?
 
     /// Resolves a positive monotonic deadline before preflight starts.
     init(deadline: RoutingDeadline, now: @escaping () -> ContinuousClock.Instant = { .now },
         observer: ((RoutingAttempt) -> Void)?) throws {
+        if let error = deadline.validationError { throw error }
         switch deadline {
         case .after(let duration):
-            guard duration > .zero else { throw RoutingRequestError.invalidDeadline }
             cutoff = now().advanced(by: duration)
         case .unlimited: cutoff = nil
         }
         self.now = now
         self.observer = observer
+    }
+
+    /// Shares the monotonic budget remaining after preflight with selection and preview.
+    var remainingDeadline: RoutingDeadline {
+        cutoff.map { .after(max(.zero, now().duration(to: $0))) } ?? .unlimited
     }
 
     /// Rejects late provider results before calibration or stream publication.
@@ -65,7 +80,28 @@ final class RoutingRequestContext {
     /// Starts timing only an inference operation, not tokenization or unavailable-provider checks.
     func begin(_ route: InferenceRoute) throws {
         try checkActive()
+        firstUpdateSeconds = nil
+        dispatchedAt = nil
+        measureFirstUpdate = false
         attempt = (route, now())
+    }
+
+    /// Separates the provider's available budget from time spent admitting the attempt.
+    func recordDispatch(factors: RoutingFactors) {
+        measureFirstUpdate = factors.contains(.firstUpdate)
+        if measureFirstUpdate || factors.contains(.deadline) { dispatchedAt = now() }
+    }
+
+    /// Times the first observed provider snapshot, including hidden probes, without retaining content.
+    func recordFirstUpdate() {
+        guard measureFirstUpdate, firstUpdateSeconds == nil, let dispatchedAt else { return }
+        firstUpdateSeconds = seconds(since: dispatchedAt)
+    }
+
+    /// Only the final probe snapshot is published on recovery. Its foreground wait starts at promotion.
+    func recordPromotedUpdate(from probe: RoutingRequestContext) {
+        guard probe.firstUpdateSeconds != nil, firstUpdateSeconds == nil, let attempt else { return }
+        firstUpdateSeconds = seconds(since: attempt.started)
     }
 
     /// Drops a fallback wait when its optional worker declined before invoking any provider.
@@ -75,7 +111,15 @@ final class RoutingRequestContext {
     func finishAttempt(_ outcome: RoutingAttempt.Outcome) {
         guard active, let attempt else { return }
         self.attempt = nil
-        let event = RoutingAttempt(route: attempt.route, seconds: seconds(since: attempt.started), outcome: outcome)
+        let event = RoutingAttempt(route: attempt.route, seconds: seconds(since: attempt.started), outcome: outcome,
+            firstUpdateSeconds: firstUpdateSeconds)
+        if let onDeadlineOutcome {
+            if outcome == .succeeded {
+                onDeadlineOutcome(attempt.route, .succeeded)
+            } else if outcome == .timedOut, attempts.isEmpty, let dispatchedAt, let cutoff, now() >= cutoff {
+                onDeadlineOutcome(attempt.route, .expired(dispatchedAt.duration(to: cutoff)))
+            }
+        }
         attempts.append(event)
         observer?(event)
     }

@@ -24,6 +24,7 @@ final class PCCQuotaTests: XCTestCase {
         var localReadiness: [Bool] = []
         var sequence: [CloudQuotaStatus] = []
         var routes: [InferenceRoute] = []
+        var responseLimits: [Int?] = []
         var tokenCalls = 0
         var policies: [RoutingPolicy] = []
 
@@ -48,6 +49,7 @@ final class PCCQuotaTests: XCTestCase {
         /// Records actual generation separately from availability/readiness inspection.
         func text(route: InferenceRoute, prompt: String, instructions: String?, options: GenerationOptions) async throws -> String {
             routes.append(route)
+            responseLimits.append(options.maximumResponseTokens)
             if route == .cloud {
                 if let cloudProvider { _ = await cloudProvider.call() }
                 if let cloudError { throw cloudError }
@@ -66,6 +68,71 @@ final class PCCQuotaTests: XCTestCase {
             options: GenerationOptions, generating: Content.Type) async throws -> Content {
             _ = try await text(route: route, prompt: prompt, instructions: instructions, options: options)
             return try Content(GeneratedContent(json: "{\"text\":\"synthetic\"}"))
+        }
+    }
+
+    /// A short reply and a long answer share one owner while learning different winners in every format.
+    func testResponseHintsAcrossAppleFormats() async throws {
+        for format in 0..<4 {
+            let backend = Backend()
+            let budget = RoutingCloudBudget(maximumCalls: 3)
+            let settings = RoutingConfiguration(localResponseReserve: 32, minimumSamples: 1,
+                calibration: .paired(refreshEvery: 10), factors: [.deadline])
+            let core = AdaptiveRouter(monitorConnection: false, configuration: settings,
+                persistence: .memoryOnly, cloudBudget: budget)
+            let router = FoundationModelsRouter(router: core, options: .init(maximumResponseTokens: 512), backend: backend)
+            let brief = router.expectingResponseTokens(16)
+            let detailed = router.expectingResponseTokens(384)
+            let mode: RoutingResponseMode = format < 2 ? .complete : .streaming
+            /// Preview the same typed or untyped identity that the request uses.
+            func preview(_ view: FoundationModelsRouter) async throws -> RoutingPreview {
+                format.isMultiple(of: 2)
+                    ? try await view.preview(for: "synthetic", responseMode: mode)
+                    : try await view.preview(for: "synthetic", generating: Summary.self, responseMode: mode)
+            }
+            backend.localContextCapacity = 611
+            let blocked = try await preview(brief)
+            XCTAssertEqual(blocked.localInputLimit, 99)
+            XCTAssertEqual(blocked.firstRoute, .cloud)
+            XCTAssertNil(blocked.calibrationRoute)
+            let route = try await invoke(brief, format: format, policy: .localOnly)
+            XCTAssertNil(route)
+            XCTAssertTrue(backend.routes.isEmpty)
+            backend.localContextCapacity += 1
+            let generation = core.snapshot().profileGeneration
+            for (view, winner) in [(brief, InferenceRoute.onDevice), (detailed, .cloud)] {
+                let start = ContinuousClock.now
+                var measuring: Set<InferenceRoute> = []
+                core.measurementTime = { lane in
+                    if measuring.insert(lane).inserted { return start }
+                    measuring.remove(lane)
+                    return start.advanced(by: .milliseconds(lane == winner ? 250 : 900))
+                }
+                let cold = try await preview(view)
+                XCTAssertEqual(cold.decision.reason, .insufficientEvidence)
+                XCTAssertEqual(cold.calibrationRoute, .onDevice)
+                _ = try await invoke(view, format: format)
+                await view.waitForCalibration()
+            }
+            XCTAssertEqual(core.snapshot().profileGeneration, generation)
+            XCTAssertEqual(budget.usedCalls, 2)
+            XCTAssertEqual(core.profile.samples.count, 4)
+            let unhinted = try await preview(router)
+            XCTAssertEqual(unhinted.decision.reason, .insufficientEvidence)
+            for (view, winner) in [(brief, InferenceRoute.onDevice), (detailed, .cloud)] {
+                let learned = try await preview(view)
+                XCTAssertEqual(learned.firstRoute, winner)
+                XCTAssertEqual(learned.decision.localEstimate?.sampleCount, 1)
+                XCTAssertEqual(learned.decision.cloudEstimate?.sampleCount, 1)
+                let actual = try await invoke(view, format: format)
+                XCTAssertEqual(actual, winner)
+            }
+            XCTAssertEqual(budget.usedCalls, 3)
+            XCTAssertEqual(backend.responseLimits, Array(repeating: 512, count: 6))
+            XCTAssertEqual(backend.routes.filter { $0 == .cloud }.count, 3)
+            let exhausted = try await preview(detailed)
+            XCTAssertEqual(exhausted.firstRoute, .onDevice)
+            XCTAssertEqual(exhausted.decision.reason, .cloudBudgetExhausted)
         }
     }
 
@@ -90,6 +157,120 @@ final class PCCQuotaTests: XCTestCase {
             }
             XCTAssertTrue(completed)
             return route
+        }
+    }
+
+    /// Both Apple stream formats collect first updates and reuse them in delivery-specific previews.
+    func testAppleStreamPreviewUsesStreamingHistory() async throws {
+        for format in [2, 3] {
+            let backend = Backend()
+            let core = AdaptiveRouter(monitorConnection: false,
+                configuration: .init(minimumSamples: 1, factors: [.firstUpdate]), persistence: .memoryOnly)
+            let router = FoundationModelsRouter(router: core, options: .init(), backend: backend)
+            _ = try await invoke(router, format: format)
+            await router.waitForCalibration()
+            XCTAssertEqual(backend.routes.count, 2)
+            let preview = format == 2
+                ? try await router.preview(for: "synthetic", responseMode: .streaming)
+                : try await router.preview(for: "synthetic", generating: Summary.self, responseMode: .streaming)
+            XCTAssertEqual(preview.decision.assessment?.localStream?.sampleCount, 1)
+            XCTAssertEqual(preview.decision.assessment?.cloudStream?.sampleCount, 1)
+            let complete = format == 2
+                ? try await router.preview(for: "synthetic")
+                : try await router.preview(for: "synthetic", generating: Summary.self)
+            XCTAssertNil(complete.decision.assessment?.localStream)
+            XCTAssertNil(complete.decision.assessment?.cloudStream)
+            XCTAssertEqual(backend.routes.count, 2)
+        }
+    }
+
+    /// A restricted path keeps PCC untouched during previews and all four adapter formats.
+    func testNetworkRestrictionSkipsPCCInspection() async throws {
+        for format in 0..<4 {
+            for policy in [RoutingPolicy.automatic, .localOnly, .cloudRequired] {
+                let backend = Backend()
+                let core = AdaptiveRouter(monitorConnection: false,
+                    configuration: .init(cloudNetwork: .unrestrictedWiFiOrWired), persistence: .memoryOnly)
+                core.updateConnection(.init(kind: .cellular))
+                let router = FoundationModelsRouter(router: core, options: .init(), backend: backend)
+                let preview = format.isMultiple(of: 2)
+                    ? try await router.preview(for: "synthetic", policy: policy)
+                    : try await router.preview(for: "synthetic", generating: Summary.self, policy: policy)
+                XCTAssertFalse(preview.availability.cloud)
+                XCTAssertNil(preview.calibrationRoute)
+                XCTAssertTrue(backend.routes.isEmpty)
+                let route = try await invoke(router, format: format, policy: policy)
+                XCTAssertEqual(route, policy == .cloudRequired ? nil : .onDevice)
+                XCTAssertEqual(backend.routes, policy == .cloudRequired ? [] : [.onDevice])
+                XCTAssertTrue(backend.policies.allSatisfy { $0 == .localOnly })
+                XCTAssertEqual(backend.tokenCalls, policy == .cloudRequired ? 0 : 2)
+            }
+        }
+    }
+
+    /// Losing Wi-Fi during token counting invalidates the previous permission to generate in the cloud.
+    func testNetworkWithdrawalDuringPreflight() async throws {
+        for format in 0..<4 {
+            let backend = Backend()
+            let gate = ControlledRoutingProvider()
+            backend.tokenProvider = gate
+            defer { gate.release() }
+            let core = AdaptiveRouter(monitorConnection: false,
+                configuration: .init(cloudNetwork: .unrestrictedWiFiOrWired), persistence: .memoryOnly)
+            core.updateConnection(.init(kind: .wifi))
+            let router = FoundationModelsRouter(router: core, options: .init(), backend: backend)
+            let first = Task { try await invoke(router, format: format) }
+            await gate.started.wait()
+            XCTAssertEqual(backend.policies, [.automatic])
+            core.updateConnection(.init(kind: .wifi, expensive: true))
+            gate.release()
+            let route = try await first.value
+            XCTAssertEqual(route, .onDevice)
+            XCTAssertEqual(backend.routes, [.onDevice])
+            XCTAssertTrue(backend.policies.dropFirst().allSatisfy { $0 == .localOnly })
+        }
+    }
+
+    /// An empty allowance suppresses PCC preflight and dispatch for every adapter format.
+    func testExhaustedBudgetSkipsPCCInspection() async throws {
+        for format in 0..<4 {
+            for policy in [RoutingPolicy.automatic, .localOnly, .cloudRequired] {
+                let backend = Backend()
+                let core = AdaptiveRouter(monitorConnection: false, persistence: .memoryOnly,
+                    cloudBudget: .init(maximumCalls: 0))
+                let router = FoundationModelsRouter(router: core, options: .init(), backend: backend)
+                let route = try await invoke(router, format: format, policy: policy)
+                XCTAssertEqual(route, policy == .cloudRequired ? nil : .onDevice)
+                XCTAssertEqual(backend.routes, policy == .cloudRequired ? [] : [.onDevice])
+                XCTAssertTrue(backend.policies.allSatisfy { $0 == .localOnly })
+                XCTAssertEqual(backend.tokenCalls, policy == .cloudRequired ? 0 : 1)
+            }
+        }
+    }
+
+    /// Skipping PCC inspection at the budget limit is not a withdrawal of observed provider readiness.
+    func testBudgetLimitedApplePreflightPreservesPaidProbe() async throws {
+        for format in 0..<4 {
+            let backend = Backend()
+            let cloud = ControlledRoutingProvider()
+            backend.cloudProvider = cloud
+            let budget = RoutingCloudBudget(maximumCalls: 1, maximumCalibrationCalls: 1)
+            let core = AdaptiveRouter(monitorConnection: false, persistence: .memoryOnly, cloudBudget: budget)
+            let router = FoundationModelsRouter(router: core, options: .init(maximumResponseTokens: 128), backend: backend)
+            defer { cloud.release(); core.cancelCalibration() }
+            for _ in 0..<3 { _ = try await invoke(router, format: format, policy: .localOnly) }
+            let first = try await invoke(router, format: format)
+            XCTAssertEqual(first, .onDevice)
+            await cloud.started.wait()
+            XCTAssertEqual(budget.remainingCalls, 0)
+            backend.policies = []
+            let next = try await invoke(router, format: format)
+            XCTAssertEqual(next, .onDevice)
+            XCTAssertTrue(backend.policies.allSatisfy { $0 == .localOnly })
+            cloud.release()
+            await core.waitForCalibration()
+            XCTAssertEqual(core.lastCalibrationAttempt?.outcome, .succeeded)
+            XCTAssertEqual(backend.routes.filter { $0 == .cloud }.count, 1)
         }
     }
 

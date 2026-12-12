@@ -43,6 +43,13 @@ public final class AdaptiveRouter {
     private var lastPathUpdate: ContinuousClock.Instant?
     private var lastNativePath: NWPath?
     private var lastLocalLearning: Date?
+    private var activeCalls: [InferenceRoute: Int] = [:]
+    /// Read only for opt-in device routing. Tests inject transitions without changing system state.
+    var deviceConditions: () -> (lowPowerMode: Bool, thermalPressure: Bool) = {
+        let process = ProcessInfo.processInfo
+        let heat = process.thermalState
+        return (process.isLowPowerModeEnabled, heat == .serious || heat == .critical)
+    }
     /// Reads monotonic time for latency samples. Deterministic tests can supply a controlled clock.
     var measurementTime: (InferenceRoute) -> ContinuousClock.Instant = { _ in .now }
     /// Supports opt-in, content-free diagnostics in integration qualification without built-in telemetry.
@@ -50,6 +57,8 @@ public final class AdaptiveRouter {
     private let directory: URL
     private let system: String
     public private(set) var configuration: RoutingConfiguration
+    /// Optional shared allowance for every cloud dispatch owned by this router.
+    public let cloudBudget: RoutingCloudBudget?
     private let monitor: NWPathMonitor?
     /// Separates normal storage, deliberately preserved bytes and a file awaiting another read.
     private enum CacheAccess {
@@ -68,8 +77,10 @@ public final class AdaptiveRouter {
         system: String = ProcessInfo.processInfo.operatingSystemVersionString,
         monitorConnection: Bool = true,
         configuration: RoutingConfiguration = .fastest,
-        persistence: RoutingPersistence = .disk, calibrationIdentifier: String? = nil
+        persistence: RoutingPersistence = .disk, calibrationIdentifier: String? = nil,
+        cloudBudget: RoutingCloudBudget? = nil
     ) {
+        self.cloudBudget = cloudBudget
         self.directory = directory
         self.system = system
         self.configuration = configuration
@@ -108,46 +119,161 @@ public final class AdaptiveRouter {
             minimumLocalSavingSeconds: preset.minimumLocalSavingSeconds,
             minimumLocalSavingFraction: preset.minimumLocalSavingFraction,
             minimumSamples: preset.minimumSamples, predictionSampleLimit: preset.predictionSampleLimit,
-            variabilityAllowance: preset.variabilityAllowance)
+            variabilityAllowance: preset.variabilityAllowance,
+            minimumFirstUpdateSavingSeconds: preset.minimumFirstUpdateSavingSeconds)
+    }
+
+    /// Changes selection thresholds and factors without replacing this workload or its safety settings.
+    /// When both configurations use pairing, adopt the new cadence and keep the current probe timeout.
+    /// The existing calibration mode, cloud restrictions, budget, pacing and request deadline stay in force.
+    public func applySelectionPreset(_ preset: RoutingConfiguration) {
+        calibration.cancel()
+        updateSelectionThresholds(from: preset)
+        var schedule = configuration.calibration
+        if case .paired(_, let timeout) = schedule, case .paired(let frequency, _) = preset.calibration {
+            schedule = .paired(refreshEvery: frequency, timeout: timeout)
+        }
+        configuration = .init(customizing: configuration, calibration: schedule, factors: preset.factors)
     }
 
     /// Captures coarse path identity and request generation without retaining network names.
     public func snapshot() -> Snapshot { Snapshot(connection: connection, generation: generation, profileGeneration: profileGeneration) }
 
+    /// Manual connections supply the coarse flags directly. A native path must also be usable now.
+    private var pathReady: Bool {
+        guard configuration.cloudNetwork != .any, let path = lastNativePath else { return true }
+        return path.status == .satisfied && !path.isUltraConstrained && !path.usesInterfaceType(.cellular)
+    }
+
+    /// Applies before adapter inspection as well as at the final call boundary.
+    var allowsCloudOnCurrentNetwork: Bool {
+        configuration.cloudNetwork.permits(connection, pathReady: pathReady)
+    }
+
+    /// Snapshots transient signals without storing them in the timing profile.
+    private var conditions: RoutingConditions {
+        let factors = configuration.factors
+        let (lowPower, thermal) = factors.contains(.device) ? deviceConditions() : (false, false)
+        let weak = factors.contains(.network) &&
+            (lastNativePath?.linkQuality == .minimal || lastNativePath?.isUltraConstrained == true)
+        let load = factors.contains(.providerLoad)
+        return .init(lowPowerMode: lowPower, thermalPressure: thermal, weakLink: weak,
+            localBusy: load && activeCalls[.onDevice, default: 0] > 0,
+            cloudBusy: load && activeCalls[.cloud, default: 0] > 0)
+    }
+
     /// Chooses a lane using current device history and current network health.
     public func choose(
         inputTokens: Int, localCapacity: Int, now: Date = .now,
-        policy: RoutingPolicy = .automatic, workload: RoutingWorkload = .init()
+        policy: RoutingPolicy = .automatic, workload: RoutingWorkload = .init(), deadline: RoutingDeadline? = nil,
+        responseMode: RoutingResponseMode = .complete
     ) -> InferenceRoute {
-        decision(inputTokens: inputTokens, localCapacity: localCapacity, now: now, policy: policy, workload: workload).route
+        decision(inputTokens: inputTokens, localCapacity: localCapacity, now: now,
+            policy: policy, workload: workload, deadline: deadline, responseMode: responseMode).route
     }
 
     /// Explains the current preference without running either provider or changing calibration.
     public func decision(
         inputTokens: Int, localCapacity: Int, now: Date = .now,
         policy: RoutingPolicy = .automatic, workload: RoutingWorkload = .init(),
-        availability: RoutingAvailability = .init()
+        availability: RoutingAvailability = .init(), deadline: RoutingDeadline? = nil,
+        responseMode: RoutingResponseMode = .complete
+    ) -> RoutingDecision {
+        decision(inputTokens: inputTokens, localCapacity: localCapacity, now: now, policy: policy,
+            workload: workload, availability: availability, validationRule: nil, deadline: deadline, responseMode: responseMode)
+    }
+
+    /// Previews a validated request without running either provider or the acceptance check.
+    public func decision<Value>(
+        inputTokens: Int, localCapacity: Int, now: Date = .now,
+        policy: RoutingPolicy = .automatic, workload: RoutingWorkload = .init(),
+        availability: RoutingAvailability = .init(), validator: RoutingValidator<Value>
+    ) -> RoutingDecision {
+        decision(inputTokens: inputTokens, localCapacity: localCapacity, now: now, policy: policy,
+            workload: workload, availability: availability, validationRule: validator.rule, deadline: nil, responseMode: .complete)
+    }
+
+    /// Shares eligibility and learned evidence between previews and actual dispatch.
+    private func decision(inputTokens: Int, localCapacity: Int, now: Date, policy: RoutingPolicy,
+        workload: RoutingWorkload, availability: RoutingAvailability, validationRule: ValidationRule?, deadline: RoutingDeadline?,
+        responseMode: RoutingResponseMode
     ) -> RoutingDecision {
         let ready = providerAvailability(availability, now: now)
+        return selection(profile: profile, inputTokens: inputTokens, localCapacity: localCapacity,
+            now: now, policy: policy, workload: workload, ready: ready, validationRule: validationRule,
+            deadline: deadline, responseMode: responseMode)
+    }
+
+    /// Evaluates either the current evidence or a cold profile for a proposed model change.
+    private func selection(profile: PerformanceProfile, inputTokens: Int, localCapacity: Int, now: Date,
+        policy: RoutingPolicy, workload: RoutingWorkload, ready: RoutingAvailability, validationRule: ValidationRule?,
+        deadline: RoutingDeadline?, responseMode: RoutingResponseMode
+    ) -> RoutingDecision {
         let decision = profile.executionDecision(inputTokens: inputTokens, localCapacity: localCapacity, connection: connection,
             now: now, configuration: configuration, policy: policy, workload: workload, availability: ready,
-            lastCloudUse: calibration.lastCloudUse, lastLocalLearning: lastLocalLearning ?? .distantPast)
+            lastCloudUse: calibration.lastCloudUse, lastLocalLearning: lastLocalLearning ?? .distantPast,
+            validationRule: validationRule, conditions: conditions, deadline: deadline, pathReady: pathReady,
+            responseMode: responseMode)
+        if policy != .localOnly, cloudBudget?.remainingCalls == 0 {
+            return .init(route: decision.route, reason: .cloudBudgetExhausted)
+        }
         if let cloudRetryAfter, now < cloudRetryAfter, decision.reason == .cloudUnavailable {
             return .init(route: .onDevice, reason: .cloudBackoff)
         }
         return decision
     }
 
+    /// Simulates adapter identity changes without resetting the active workload or cancelling its probes.
+    func preview(inputTokens: Int, localContextCapacity: Int, policy: RoutingPolicy, workload: RoutingWorkload,
+        availability: RoutingAvailability, validationRule: ValidationRule?, calibrationIdentifier: String?,
+        deadline: RoutingDeadline? = nil, responseMode: RoutingResponseMode = .complete
+    ) -> RoutingPreview {
+        let now = Date.now
+        let ready = providerAvailability(availability, now: now)
+            .restricted(to: policy, conserveQuota: configuration.conserveCloudQuota)
+        let changesIdentity = calibrationIdentifier.map { RoutingFingerprint.make([$0]) != identity } ?? false
+        let evidence = changesIdentity ? PerformanceProfile() : profile
+        return plan(profile: evidence, inputTokens: inputTokens, localCapacity: localContextCapacity, now: now,
+            policy: policy, workload: workload, ready: ready, validationRule: validationRule,
+            deadline: deadline, responseMode: responseMode, previewOnly: true)
+    }
+
+    /// Uses the same selection, capacity and probe checks for previews and request admission.
+    private func plan(profile: PerformanceProfile, inputTokens: Int, localCapacity: Int, now: Date,
+        policy: RoutingPolicy, workload: RoutingWorkload, ready: RoutingAvailability,
+        validationRule: ValidationRule?, deadline: RoutingDeadline?, responseMode: RoutingResponseMode, previewOnly: Bool
+    ) -> RoutingPreview {
+        let decision = selection(profile: profile, inputTokens: inputTokens, localCapacity: localCapacity, now: now,
+            policy: policy, workload: workload, ready: ready, validationRule: validationRule,
+            deadline: deadline, responseMode: responseMode)
+        let other: InferenceRoute = decision.route == .cloud ? .onDevice : .cloud
+        let requestError = previewOnly ? deadline?.validationError : nil
+        var probe: InferenceRoute?
+        if requestError == nil, validationRule == nil, other != .cloud || cloudBudget?.permitsCalibration != false {
+            let required = profile.needsCalibration(inputTokens: inputTokens, localCapacity: localCapacity,
+                connection: connection, now: now, configuration: configuration, policy: policy,
+                workload: workload, availability: ready, decision: decision, pathReady: pathReady)
+            if calibration.shouldProbe(required: required, configuration: configuration.calibration,
+                route: other, cloudInterval: configuration.cloudRetryInterval, now: now, previewOnly: previewOnly) {
+                probe = other
+            }
+        }
+        return RoutingPreview(decision: decision, availability: ready, inputTokens: inputTokens,
+            localCapacity: localCapacity, reserve: workload.responseReserve(minimum: configuration.localResponseReserve),
+            calibrationRoute: probe, remainingCloudCalls: cloudBudget?.remainingCalls, requestError: requestError)
+    }
+
     /// Preserves the original value-only API and native error/cancellation behavior.
     public func respond<Value>(
         inputTokens: Int, localContextCapacity: Int,
         policy: RoutingPolicy = .automatic, workload: RoutingWorkload = .init(),
-        deadline: RoutingDeadline? = nil,
+        deadline: RoutingDeadline? = nil, validator: RoutingValidator<Value>? = nil,
         shouldFallback: @escaping @MainActor (InferenceRoute, any Error) -> Bool = { _, error in InferenceExecutor.isRetryable(error) },
         cloud: @escaping @MainActor () async throws -> Value?, onDevice: @escaping @MainActor () async throws -> Value
     ) async throws -> Value? {
         try await respondDetailed(inputTokens: inputTokens, localContextCapacity: localContextCapacity,
-            policy: policy, workload: workload, deadline: deadline, shouldFallback: shouldFallback, cloud: cloud, onDevice: onDevice).value
+            policy: policy, workload: workload, deadline: deadline, validator: validator,
+            shouldFallback: shouldFallback, cloud: cloud, onDevice: onDevice).value
     }
 
     /// Reports original preference, actual provider and attempts without retaining model content.
@@ -155,7 +281,7 @@ public final class AdaptiveRouter {
     public func respondDetailed<Value>(
         inputTokens: Int, localContextCapacity: Int,
         policy: RoutingPolicy = .automatic, workload: RoutingWorkload = .init(),
-        availability: RoutingAvailability = .init(), deadline: RoutingDeadline? = nil,
+        availability: RoutingAvailability = .init(), deadline: RoutingDeadline? = nil, validator: RoutingValidator<Value>? = nil,
         shouldFallback: @escaping @MainActor (InferenceRoute, any Error) -> Bool = { _, error in InferenceExecutor.isRetryable(error) },
         onAttempt: ((RoutingAttempt) -> Void)? = nil,
         cloud: @escaping @MainActor () async throws -> Value?, onDevice: @escaping @MainActor () async throws -> Value
@@ -163,7 +289,7 @@ public final class AdaptiveRouter {
         try await withRequest(deadline: deadline, onAttempt: onAttempt) { context in
             try await self.performDetailed(context: context, inputTokens: inputTokens,
                 localContextCapacity: localContextCapacity, policy: policy, workload: workload,
-                availability: availability, shouldFallback: shouldFallback,
+                availability: availability, validator: validator, shouldFallback: shouldFallback,
                 cloud: { _, _ in try await cloud() }, onDevice: { _, _ in try await onDevice() })
         }
     }
@@ -172,13 +298,16 @@ public final class AdaptiveRouter {
     func withRequest<Value>(deadline: RoutingDeadline?, onAttempt: ((RoutingAttempt) -> Void)?,
         operation: @escaping @MainActor (RoutingRequestContext) async throws -> Value) async throws -> Value {
         let context = try RoutingRequestContext(deadline: deadline ?? configuration.requestDeadline, observer: onAttempt)
-        return try await RoutingRequestRunner.run(context: context) { try await operation(context) }
+        do { return try await RoutingRequestRunner.run(context: context) { try await operation(context) } }
+        catch let rejection as RejectedOutput { throw RoutingValidationError(route: rejection.route) }
     }
 
     /// Executes within the caller's request scope so streaming and preflight share cancellation and diagnostics.
     func performDetailed<Value>(context: RoutingRequestContext, inputTokens: Int, localContextCapacity: Int,
         policy: RoutingPolicy, workload: RoutingWorkload, availability: RoutingAvailability,
-        calibrationIdentifier: String? = nil, onDecision: ((RoutingDecision) -> Void)? = nil, canFallback: () -> Bool = { true },
+        calibrationIdentifier: String? = nil, cloudReadinessObserved: Bool = true,
+        responseMode: RoutingResponseMode = .complete, validator: RoutingValidator<Value>? = nil,
+        onDecision: ((RoutingDecision) -> Void)? = nil, canFallback: () -> Bool = { true },
         shouldFallback: @escaping @MainActor (InferenceRoute, any Error) -> Bool,
         cloudPermission: @escaping @MainActor (Bool) -> Bool = { _ in true },
         localPermission: @escaping @MainActor () -> Bool = { true },
@@ -187,6 +316,7 @@ public final class AdaptiveRouter {
         onDevice: @escaping @MainActor (RoutingRequestContext, Bool) async throws -> Value
     ) async throws -> RoutingResult<Value> {
         try context.checkActive()
+        let reportedUnavailable = cloudReadinessObserved && !availability.cloud
         if availability.cloudQuota != .unknown { lastKnownCloudQuota = availability.cloudQuota }
         let availability = providerAvailability(availability, now: .now)
             .restricted(to: policy, conserveQuota: configuration.conserveCloudQuota)
@@ -194,16 +324,34 @@ public final class AdaptiveRouter {
         let cloudPermission: @MainActor (Bool) -> Bool = { isCalibration in
             let current = self.providerAvailability(.init(), now: .now)
                 .restricted(to: policy, conserveQuota: self.configuration.conserveCloudQuota)
-            return current.cloud && (!isCalibration || current.permitsCloudCalibration) && suppliedCloudPermission(isCalibration)
+            guard current.cloud, !isCalibration || current.permitsCloudCalibration,
+                  suppliedCloudPermission(isCalibration), self.allowsCloudOnCurrentNetwork else { return false }
+            return isCalibration ? self.cloudBudget?.permitsCalibration != false : self.cloudBudget?.remainingCalls != 0
         }
-        if availability.hasCloudQuotaPressure || (policy != .localOnly && !availability.cloud) {
+        // Spending the final slot blocks new calls. It does not revoke the call that spent it.
+        let cloudWithdrawn = policy != .localOnly
+            && (reportedUnavailable || (!availability.cloud && cloudBudget?.remainingCalls != 0))
+        if availability.hasCloudQuotaPressure || cloudWithdrawn {
             calibration.cancelCloudProbe()
         }
         if let calibrationIdentifier { updateCalibrationIdentifier(calibrationIdentifier) }
         let snapshot = snapshot()
+        if inputTokens > 0 {
+            // Any comparable foreground success can retire a miss, even after a preset change.
+            let learnMisses = validator == nil && configuration.factors.contains(.deadline)
+            context.onDeadlineOutcome = { [weak self] model, outcome in
+                if case .expired = outcome, !learnMisses { return }
+                guard let self, snapshot.profileGeneration == self.profileGeneration,
+                      model == .onDevice || snapshot.generation == self.generation else { return }
+                self.profile.deadlines.record(outcome, model: model, tokens: inputTokens, workload: workload,
+                    mode: responseMode, connection: snapshot.connection, now: .now, tolerance: self.configuration.sizeTolerance)
+            }
+        }
         let decisionDate = Date.now
-        let decision = decision(inputTokens: inputTokens, localCapacity: localContextCapacity, now: decisionDate,
-            policy: policy, workload: workload, availability: availability)
+        let request = plan(profile: profile, inputTokens: inputTokens, localCapacity: localContextCapacity, now: decisionDate,
+            policy: policy, workload: workload, ready: availability, validationRule: validator?.rule,
+            deadline: context.remainingDeadline, responseMode: responseMode, previewOnly: false)
+        let decision = request.decision
         if case .paired = configuration.calibration, decision.route == .cloud,
            decision.reason == .insufficientEvidence, decision.localEstimate != nil, decision.cloudEstimate == nil {
             // Consume the successful observation synchronously, including before reentrant observers.
@@ -219,11 +367,12 @@ public final class AdaptiveRouter {
             save()
         }
         onDecision?(decision)
-        let fits = InferenceExecutor.fitsLocal(inputTokens: inputTokens, localCapacity: localContextCapacity,
-            responseReserve: max(configuration.localResponseReserve, workload.expectedOutputTokens ?? 0))
+        let fits = request.fitsLocal
         var classified: [InferenceRoute: Bool] = [:]
         let classify: @MainActor (InferenceRoute, any Error, RoutingRequestContext) -> Bool = { model, error, scope in
             guard (try? scope.checkActive()) != nil else { return false }
+            // An app rejection permits sequential recovery without poisoning provider health.
+            if error is RejectedOutput { return true }
             if let previous = classified[model] { return previous }
             let retry = shouldFallback(model, error)
             classified[model] = retry
@@ -235,16 +384,9 @@ public final class AdaptiveRouter {
             }
             return retry
         }
-        let required = profile.needsCalibration(inputTokens: inputTokens, localCapacity: localContextCapacity,
-            connection: snapshot.connection, now: .now, configuration: configuration, policy: policy,
-            workload: workload, availability: availability, decision: decision)
         var probe: RoutingProbe<Value>?
         var comparisonID: UUID?
-        let probeRoute: InferenceRoute = decision.route == .cloud ? .onDevice : .cloud
-        if calibration.shouldProbe(required: required, configuration: configuration.calibration,
-            route: probeRoute, cloudInterval: configuration.cloudRetryInterval),
-           case .paired(_, let timeout) = configuration.calibration {
-            let route: InferenceRoute = decision.route == .cloud ? .onDevice : .cloud
+        if let route = request.calibrationRoute, case .paired(_, let timeout) = configuration.calibration {
             let remaining = context.cutoff.map { ContinuousClock.now.duration(to: $0) } ?? timeout
             guard remaining > .zero else { throw RoutingRequestError.deadlineExceeded }
             let pairID = UUID()
@@ -252,12 +394,16 @@ public final class AdaptiveRouter {
             probe = try RoutingProbe(route: route, deadline: .after(min(timeout, remaining)),
                 onAttempt: { [calibration] in calibration.record($0) }) { probeContext in
                     do {
+                        // Another request or a power change can make a queued probe unnecessary.
+                        let current = self.conditions
+                        guard !current.lowPowerMode, !current.thermalPressure, !current.weakLink,
+                              !(route == .cloud ? current.cloudBusy : current.localBusy) else { return nil }
                         if route == .cloud {
                             guard cloudPermission(true),
                                   self.calibration.permitsOptionalCloud(interval: self.configuration.cloudRetryInterval) else { return nil }
                         } else if !localPermission() { return nil }
                         return try await self.track(model: route, inputTokens: inputTokens, snapshot: snapshot,
-                            workload: workload, context: probeContext, comparisonID: pairID, available: { $0 != nil }) {
+                            workload: workload, context: probeContext, comparisonID: pairID, isCalibration: true, available: { $0 != nil }) {
                                 if route == .cloud {
                                     return try await cloud(probeContext, true)
                                 }
@@ -281,21 +427,48 @@ public final class AdaptiveRouter {
                 if let probe, probe.route == .cloud,
                    let outcome = try await consumeProbe(probe, context: context, onValue: onProbeFallback) { return outcome }
                 guard cloudPermission(false) else { return .skipped }
-                let value = try await track(model: .cloud, inputTokens: inputTokens, snapshot: snapshot,
-                    workload: workload, context: context, comparisonID: comparisonID, available: { $0 != nil }) { try await cloud(context, false) }
+                let value: Value? = try await track(model: .cloud, inputTokens: inputTokens, snapshot: snapshot,
+                    workload: workload, context: context, comparisonID: comparisonID, available: { $0 != nil }) {
+                        guard let value = try await cloud(context, false) else { return nil }
+                        try validate(value, with: validator, model: .cloud, tokens: inputTokens,
+                            workload: workload, snapshot: snapshot, context: context)
+                        return value
+                    }
                 return .returned(value)
             }, onDevice: {
                 if let probe, probe.route == .onDevice,
                    let outcome = try await consumeProbe(probe, context: context, onValue: onProbeFallback) { return outcome }
                 guard localPermission() else { return .skipped }
                 let value = try await track(model: .onDevice, inputTokens: inputTokens, snapshot: snapshot,
-                    workload: workload, context: context, comparisonID: comparisonID, available: { _ in true }) { try await onDevice(context, false) }
+                    workload: workload, context: context, comparisonID: comparisonID, available: { _ in true }) {
+                        let value = try await onDevice(context, false)
+                        try validate(value, with: validator, model: .onDevice, tokens: inputTokens,
+                            workload: workload, snapshot: snapshot, context: context)
+                        return value
+                    }
                 return .returned(value)
             })
         let status: RoutingResultStatus = value != nil ? .completed
             : (policy != .cloudRequired && availability.onDevice && !fits ? .requiresChunking : .unavailable)
         return RoutingResult(value: value, status: status, decision: decision,
             route: context.attempts.last(where: { $0.outcome == .succeeded })?.route, attempts: context.attempts, availability: availability)
+    }
+
+    /// Checks only completed answers, and never lets a late verdict train a replacement profile.
+    private func validate<Value>(_ value: Value, with validator: RoutingValidator<Value>?,
+        model: InferenceRoute, tokens: Int, workload: RoutingWorkload, snapshot: Snapshot,
+        context: RoutingRequestContext) throws {
+        guard let validator else { return }
+        try context.checkActive()
+        let accepted = validator.accepts(value)
+        try context.checkActive()
+        if snapshot.profileGeneration == profileGeneration && (model == .onDevice || snapshot.generation == generation) {
+            profile.recordValidation(accepted, model: model, rule: validator.rule,
+                tokens: tokens, workload: workload, now: .now)
+            // Accepted results are persisted together with the corresponding successful timing.
+            if !accepted { save() }
+        }
+        if !accepted { throw RejectedOutput(route: model) }
     }
 
     /// Reuses an already running secondary call during fallback without training its timing twice.
@@ -310,7 +483,10 @@ public final class AdaptiveRouter {
         do {
             let value = try await probe.task.value.value
             try context.checkActive()
-            if let value { try onValue?(value, probe.route) }
+            if let value, let onValue {
+                try onValue(value, probe.route)
+                context.recordPromotedUpdate(from: probe.context)
+            }
             if value == nil && probe.context.attempts.isEmpty {
                 context.discardUndispatchedAttempt()
                 return nil
@@ -334,7 +510,8 @@ public final class AdaptiveRouter {
 
     /// Measures one operation and rejects late results before they can train the profile.
     private func track<Value>(model: InferenceRoute, inputTokens: Int, snapshot: Snapshot, workload: RoutingWorkload,
-        context: RoutingRequestContext, comparisonID: UUID?, available: (Value) -> Bool, operation: @MainActor () async throws -> Value
+        context: RoutingRequestContext, comparisonID: UUID?, isCalibration: Bool = false,
+        available: (Value) -> Bool, operation: @MainActor () async throws -> Value
     ) async throws -> Value {
         if model == .cloud {
             try context.checkActive()
@@ -345,7 +522,8 @@ public final class AdaptiveRouter {
         try context.begin(model)
         do {
             let value = try await measure(model: model, inputTokens: inputTokens, snapshot: snapshot,
-                workload: workload, recordErrors: false, comparisonID: comparisonID, context: context, available: available) {
+                workload: workload, recordErrors: false, comparisonID: comparisonID, context: context,
+                isCalibration: isCalibration, available: available) {
                     let value = try await operation()
                     try context.checkActive()
                     return value
@@ -356,7 +534,7 @@ public final class AdaptiveRouter {
             let error = context.effectiveError(error)
             let outcome: RoutingAttempt.Outcome = (error as? RoutingRequestError) == .deadlineExceeded ? .timedOut
                 : (error is CancellationError || Task.isCancelled ? .cancelled : .failed)
-            context.finishAttempt(outcome)
+            context.finishAttempt(error is RejectedOutput ? .rejected : outcome)
             throw error
         }
     }
@@ -396,6 +574,7 @@ public final class AdaptiveRouter {
         if disposition != .stale { lastPathUpdate = observedAt }
         if disposition == .applied {
             calibration.cancel()
+            profile.deadlines.clearCloud()
             if discardHistory {
                 profile.changedConnection(value)
                 if case let .awaitingRead(recovery) = cacheAccess { recovery?.invalidate(value) }
@@ -425,7 +604,12 @@ public final class AdaptiveRouter {
         operation: () async throws -> Value
     ) async throws -> Value {
         try Task.checkCancellation()
-        if model == .cloud { calibration.recordCloudUse(); save() }
+        if model == .cloud {
+            guard allowsCloudOnCurrentNetwork else { throw RoutingCloudNetwork.Restricted() }
+            guard cloudBudget?.remainingCalls != 0 else { throw RoutingCloudBudget.Exhausted() }
+            calibration.recordCloudUse()
+            save()
+        }
         return try await measure(model: model, inputTokens: inputTokens, snapshot: snapshot,
             workload: workload, recordErrors: true, available: available, operation: operation)
     }
@@ -434,7 +618,7 @@ public final class AdaptiveRouter {
     private func measure<Value>(
         model: InferenceRoute, inputTokens: Int, snapshot: Snapshot,
         workload: RoutingWorkload, recordErrors: Bool, comparisonID: UUID? = nil, context: RoutingRequestContext? = nil,
-        available: (Value) -> Bool = { _ in true },
+        isCalibration: Bool = false, available: (Value) -> Bool = { _ in true },
         operation: () async throws -> Value
     ) async throws -> Value {
         let measurementTime = self.measurementTime
@@ -450,7 +634,15 @@ public final class AdaptiveRouter {
         defer { slowWatch?.cancel() }
         do {
             let result = try await withTaskCancellationHandler {
-                try await operation()
+                try Task.checkCancellation()
+                try context?.checkActive()
+                if model == .cloud && !allowsCloudOnCurrentNetwork { throw RoutingCloudNetwork.Restricted() }
+                if model == .cloud { try cloudBudget?.consume(calibration: isCalibration) }
+                // A later preset can opt into occupancy while this operation is suspended.
+                activeCalls[model, default: 0] += 1
+                defer { activeCalls[model, default: 0] -= 1 }
+                context?.recordDispatch(factors: configuration.factors)
+                return try await operation()
             } onCancel: {
                 slowWatch?.cancel()
             }
@@ -465,7 +657,7 @@ public final class AdaptiveRouter {
                     if accepted {
                         profile.record(model: model, tokens: inputTokens, seconds: seconds,
                             connection: snapshot.connection, now: .now, workload: workload, configuration: configuration,
-                            comparisonID: comparisonID)
+                            comparisonID: comparisonID, firstUpdateSeconds: context?.firstUpdateSeconds)
                         if case let .awaitingRead(recovery) = cacheAccess, inputTokens >= 0, seconds > 0 {
                             recovery?.recordSuccess(model, connection: snapshot.connection)
                         }
@@ -505,7 +697,8 @@ public final class AdaptiveRouter {
 
     /// Applies server retry pacing and uses the last explicit quota signal when a request supplies none.
     private func providerAvailability(_ value: RoutingAvailability, now: Date) -> RoutingAvailability {
-        .init(onDevice: value.onDevice, cloud: value.cloud && permitsCloud(now: now),
+        .init(onDevice: value.onDevice,
+            cloud: value.cloud && allowsCloudOnCurrentNetwork && cloudBudget?.remainingCalls != 0 && permitsCloud(now: now),
             cloudQuota: value.cloudQuota == .unknown ? lastKnownCloudQuota : value.cloudQuota)
     }
 
@@ -547,7 +740,7 @@ public final class AdaptiveRouter {
                     lastLocalLearning = max(lastLocalLearning ?? storedLearning, storedLearning)
                 }
                 if cache.system == system && (identity == nil || cache.identity == identity) {
-                    let changed = recovery.hasChanges || !profile.samples.isEmpty || !profile.failures.isEmpty
+                    let changed = recovery.hasChanges || profile.hasObservations
                     profile.restorePrior(cache.profile, recovery: recovery, configuration: configuration)
                     identity = cache.identity
                     storageStatus = changed ? .notPersisted : .persisted

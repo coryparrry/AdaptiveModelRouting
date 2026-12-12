@@ -65,6 +65,37 @@ final class UsageReporterTests: XCTestCase {
         XCTAssertEqual(versions, ["0.2.0"])
     }
 
+    /// Across all short consent histories, only an eligible success after the last withdrawal may be queued.
+    func testQueuedConsentHistoryProperty() async {
+        for eligible in [false, true] {
+            for sequence in 0..<243 {
+                let capture = CapturedReports()
+                let reporter = UsageReporter(packageVersion: "0.3.0", eligible: eligible) { await capture.append($0) }
+                var enabled = false
+                var pending = false
+                var events = sequence
+                for _ in 0..<5 {
+                    switch events % 3 {
+                    case 0:
+                        reporter.setEnabled(false)
+                        enabled = false
+                        pending = false
+                    case 1:
+                        reporter.setEnabled(true)
+                        enabled = true
+                    default:
+                        reporter.recordSuccessfulUse()
+                        pending = pending || enabled
+                    }
+                    events /= 3
+                }
+                await reporter.waitForReport()
+                let reports = await capture.versions
+                XCTAssertEqual(reports, eligible && pending ? ["0.3.0"] : [], "sequence=\(sequence)")
+            }
+        }
+    }
+
     /// Rejects configurations that would send to HTTP or include a query or credentials.
     func testRejectsInvalidCollectorURL() {
         for string in ["http://worker.example/v1/used", "https://worker.example/other",

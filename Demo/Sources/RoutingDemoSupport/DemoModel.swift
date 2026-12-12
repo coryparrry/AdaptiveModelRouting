@@ -15,6 +15,11 @@ public enum DemoPolicy: String, CaseIterable, Identifiable, Sendable {
     case automatic = "Automatic"
     case cloud = "Cloud required"
     public var id: String { rawValue }
+    /// Names the cloud destination explicitly when using the Apple adapter.
+    public func label(in mode: DemoMode) -> String {
+        self == .cloud && mode == .apple ? "PCC required" : rawValue
+    }
+
     /// Maps app labels to the actual package constraint.
     var value: RoutingPolicy {
         switch self {
@@ -28,6 +33,7 @@ public enum DemoPolicy: String, CaseIterable, Identifiable, Sendable {
 /// Lets the sample select presets without duplicating their tuning values.
 public enum DemoPreset: String, CaseIterable, Identifiable, Sendable {
     case fastest = "Fastest"
+    case adaptive = "Adaptive"
     case balanced = "Balanced"
     case quality = "Quality first"
     case latency = "Latency first"
@@ -36,9 +42,29 @@ public enum DemoPreset: String, CaseIterable, Identifiable, Sendable {
     var value: RoutingConfiguration {
         switch self {
         case .fastest: .fastest
+        case .adaptive: .adaptive
         case .balanced: .balanced
         case .quality: .qualityFirst
         case .latency: .latencyFirst
+        }
+    }
+}
+
+/// Supplies coarse fixture paths without inspecting or changing the Mac's network.
+public enum DemoConnection: String, CaseIterable, Identifiable, Sendable {
+    case wifi = "Wi-Fi"
+    case hotspot = "Personal hotspot"
+    case lowData = "Low Data Mode"
+    case offline = "Offline"
+    public var id: String { rawValue }
+
+    /// Exercises cost, data restrictions and offline behavior separately.
+    var path: PerformanceProfile.Connection {
+        switch self {
+        case .wifi: .init(kind: .wifi)
+        case .hotspot: .init(kind: .wifi, expensive: true)
+        case .lowData: .init(kind: .wifi, constrained: true)
+        case .offline: .init(kind: .offline)
         }
     }
 }
@@ -58,6 +84,7 @@ public struct DemoAttempt: Identifiable, Sendable {
     public let route: String
     public let outcome: String
     public let duration: String
+    public let firstUpdate: String?
 }
 
 /// Keeps disk opt-in independent for simulated and Apple workloads.
@@ -102,32 +129,54 @@ enum DemoRoutingOwner {
 @MainActor
 @Observable
 public final class DemoModel {
-    public var prompt = "Summarize the trade-offs between local and cloud models."
+    public var prompt = "Summarize the trade-offs between local and cloud models." {
+        // Canonically equivalent strings can still have different token counts.
+        didSet { if !prompt.utf8.elementsEqual(oldValue.utf8) { invalidatePreview() } }
+    }
     public var mode: DemoMode = .simulated {
         willSet { if mode != newValue { leaveMode() } }
         didSet { if mode != oldValue { enterMode() } }
     }
-    public var policy: DemoPolicy = .local
+    public var policy: DemoPolicy = .local {
+        didSet { if policy != oldValue { invalidatePreview() } }
+    }
     public var preset: DemoPreset = .fastest {
         didSet {
             guard preset != oldValue else { return }
             cancel()
-            activeRouter.updateSelectionThresholds(from: preset.value)
+            activeRouter.applySelectionPreset(preset.value)
         }
     }
-    public var fault: DemoFault = .none
-    public var deadlineSeconds = 5.0
+    public var simulatedConnection: DemoConnection = .wifi {
+        didSet {
+            guard simulatedConnection != oldValue else { return }
+            if mode == .simulated { cancel() }
+            simulatedOwner.router.updateConnection(simulatedConnection.path)
+        }
+    }
+    public var fault: DemoFault = .none {
+        didSet { if fault != oldValue { invalidatePreview() } }
+    }
+    public var deadlineSeconds = 5.0 {
+        didSet { if deadlineSeconds != oldValue { invalidatePreview() } }
+    }
     public var persistCalibration: Bool { storagePreferences[mode] }
     public private(set) var output = ""
     public private(set) var status = "Ready"
     public private(set) var isRunning = false
-    /// The foreground request and its remaining optional calibration can each be cancelled.
-    public var canCancel: Bool { isRunning || calibrationTask != nil }
+    public private(set) var routePreview: DemoRoutePreview?
+    public private(set) var previewError: String?
+    public var isPreviewing: Bool { previewTask != nil }
+    public var canStart: Bool {
+        !isRunning && !isPreviewing && !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+    public var canCancel: Bool { isRunning || isPreviewing || calibrationTask != nil }
     public private(set) var errorMessage: String?
     public private(set) var selectionReason = "No request yet"
     public private(set) var attempts: [DemoAttempt] = []
     public private(set) var sampleCount = 0
     public private(set) var storageLabel = "In memory"
+    private var previewTask: Task<Void, Never>?
     private var calibrationTask: Task<Void, Never>?
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var generation = 0
@@ -166,23 +215,53 @@ public final class DemoModel {
         refreshProfile()
     }
 
+    private var request: DemoRequest {
+        DemoRequest(owner: owner, prompt: prompt, policy: policy.value,
+            deadline: .after(.seconds(max(0.001, deadlineSeconds))))
+    }
+
+    /// Inspects admission without generating a response or disturbing the previous request.
+    public func previewRoute() {
+        guard canStart else { return }
+        invalidatePreview()
+        let request = request
+        previewTask = Task { @MainActor [weak self] in
+            guard !Task.isCancelled else { return }
+            do {
+                let plan = try await request.preview()
+                guard !Task.isCancelled, let self else { return }
+                self.routePreview = DemoRoutePreview(plan, mode: self.mode)
+            } catch {
+                guard !Task.isCancelled else { return }
+                self?.previewError = error.localizedDescription
+            }
+            self?.previewTask = nil
+        }
+    }
+
+    /// Retires the snapshot and any in-flight preflight before a different request can appear.
+    private func invalidatePreview() {
+        previewTask?.cancel()
+        previewTask = nil
+        routePreview = nil
+        previewError = nil
+    }
+
     /// Runs one streaming request; a generation token prevents an old task from overwriting a later run.
     public func start() {
-        guard !isRunning, !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard canStart else { return }
         generation += 1
         let token = generation
-        let prompt = prompt
-        let requestOwner = owner
-        let policy = policy.value
+        let request = request
         let fault = fault
-        let deadline = RoutingDeadline.after(.seconds(max(0.001, deadlineSeconds)))
         clearDisplayedRequest()
         status = "Generating…"
         isRunning = true
         let observer: (RoutingAttempt) -> Void = { [weak self] attempt in
             guard let self, self.generation == token else { return }
-            self.attempts.append(.init(route: Self.routeName(attempt.route), outcome: attempt.outcome.rawValue,
-                duration: String(format: "%.3f s", attempt.seconds)))
+            self.attempts.append(.init(route: self.mode.routeName(attempt.route), outcome: attempt.outcome.rawValue,
+                duration: String(format: "%.3f s", attempt.seconds),
+                firstUpdate: attempt.firstUpdateSeconds.map { String(format: "%.3f s", $0) }))
         }
         task = Task { @MainActor [weak self] in
             guard let self, self.generation == token, !Task.isCancelled else { return }
@@ -196,25 +275,27 @@ public final class DemoModel {
             }
             do {
                 let stream: AsyncThrowingStream<RoutingStreamEvent<String>, any Error>
-                switch requestOwner {
+                switch request.owner {
                 case .apple(let apple):
-                    stream = apple.stream(to: prompt, policy: policy, deadline: deadline, onAttempt: observer)
+                    stream = apple.stream(to: request.prompt, policy: request.policy, deadline: request.deadline,
+                        onAttempt: observer)
                 case .simulated(let core):
-                    stream = core.stream(inputTokens: max(1, (prompt.utf8.count + 3) / 4), localContextCapacity: 8_192,
-                        policy: policy, workload: .init(expectedOutputTokens: 256), deadline: deadline, onAttempt: observer,
+                    stream = core.stream(inputTokens: request.fixtureTokens, localContextCapacity: request.fixtureCapacity,
+                        policy: request.policy, workload: request.fixtureWorkload, deadline: request.deadline, onAttempt: observer,
                         cloud: { self.fixtureStream(route: .cloud, fault: fault) },
                         onDevice: { self.fixtureStream(route: .onDevice, fault: .none) })
                 }
                 for try await event in stream {
                     guard self.generation == token else { break }
                     switch event {
-                    case .selected(let decision): self.selectionReason = Self.reasonName(decision.reason)
+                    case .selected(let decision): self.selectionReason = self.mode.reasonName(decision.reason)
                     case .update(let text, _): self.output = text
                     case .completed(let result):
                         self.output = result.value ?? self.output
-                        self.selectionReason = Self.reasonName(result.decision.reason)
+                        self.selectionReason = self.mode.reasonName(result.decision.reason)
                         switch result.status {
-                        case .completed: self.status = result.route == .onDevice ? "Completed on device" : "Completed in cloud"
+                        case .completed:
+                            self.status = result.route == .onDevice ? "Completed on device" : self.mode.cloudCompletion
                         case .requiresChunking: self.status = "Split the input into smaller parts"
                         case .unavailable: self.status = "No permitted model is available"
                         }
@@ -241,8 +322,9 @@ public final class DemoModel {
         cancel()
     }
 
-    /// Cancels ongoing foreground or calibration work while preserving displayed output.
+    /// Cancels preflight, generation and calibration while preserving displayed output.
     public func cancel() {
+        invalidatePreview()
         calibrationTask?.cancel()
         calibrationTask = nil
         activeRouter.cancelCalibration()
@@ -256,11 +338,15 @@ public final class DemoModel {
     }
 
     /// Supports deterministic model-level smoke tests without opening a window or invoking Apple models.
-    public func waitUntilFinished() async { await task?.value }
+    public func waitUntilFinished() async {
+        await previewTask?.value
+        await task?.value
+    }
 
     /// Resets only the selected demo mode's calibration and reports filesystem failures.
     public func resetProfile() {
         guard !isRunning else { return }
+        invalidatePreview()
         do { try activeRouter.resetProfile(); status = "Calibration reset"; errorMessage = nil }
         catch { errorMessage = error.localizedDescription }
         refreshProfile()
@@ -269,6 +355,7 @@ public final class DemoModel {
     /// Applies an explicit storage choice to the selected workload and clears its file when disabling disk.
     public func setPersistence(_ enabled: Bool) {
         guard !isRunning else { return }
+        invalidatePreview()
         do {
             var updated = storagePreferences
             updated[mode] = enabled
@@ -301,7 +388,7 @@ public final class DemoModel {
     private func enterMode() {
         clearDisplayedRequest()
         status = "Ready"
-        activeRouter.updateSelectionThresholds(from: preset.value)
+        activeRouter.applySelectionPreset(preset.value)
         if persistCalibration && activeRouter.persistence == .memoryOnly {
             do { try activeRouter.setPersistence(.disk) }
             catch { errorMessage = error.localizedDescription }
@@ -311,6 +398,7 @@ public final class DemoModel {
 
     /// Clears the previous response and its diagnostics before the next provider or request is shown.
     private func clearDisplayedRequest() {
+        invalidatePreview()
         output = ""
         attempts = []
         errorMessage = nil
@@ -325,8 +413,10 @@ public final class DemoModel {
         case .apple:
             return makeAppleOwner(cacheRoot.appendingPathComponent("apple"), configuration, persistence)
         case .simulated:
-            return .fixture(cacheRoot: cacheRoot.appendingPathComponent("simulated"),
+            let fixture = DemoRoutingOwner.fixture(cacheRoot: cacheRoot.appendingPathComponent("simulated"),
                 configuration: configuration, persistence: persistence)
+            fixture.router.updateConnection(simulatedConnection.path)
+            return fixture
         }
     }
 
@@ -374,30 +464,6 @@ public final class DemoModel {
                 } catch { continuation.finish(throwing: error) }
             }
             continuation.onTermination = { _ in producer.cancel() }
-        }
-    }
-
-    /// Formats provider identity for the sample UI.
-    private static func routeName(_ route: InferenceRoute) -> String { route == .onDevice ? "On device" : "Cloud" }
-
-    /// Turns selection metadata into a concise explanation without exposing implementation state in the basic flow.
-    private static func reasonName(_ reason: RoutingReason) -> String {
-        switch reason {
-        case .cloudRequired: "Cloud required by policy"
-        case .localOnly: "Local-only policy"
-        case .cloudPreferred: "Cloud preferred for this workload"
-        case .localCalibration: "Measuring local speed"
-        case .localFaster: "Local is meaningfully faster"
-        case .offline: "Offline: using the device"
-        case .cloudBackoff: "Recent cloud failure"
-        case .localBackoff: "Recent local failure"
-        case .insufficientEvidence: "Collecting timings"
-        case .cloudRefresh: "Checking cloud speed again"
-        case .localUnavailable: "Local model not ready"
-        case .cloudUnavailable: "Cloud model not ready"
-        case .cloudQuotaConserved: "Preserving cloud quota"
-        case .localContextExceeded: "Input exceeds local context"
-        case .noAvailableProvider: "No model is ready"
         }
     }
 }

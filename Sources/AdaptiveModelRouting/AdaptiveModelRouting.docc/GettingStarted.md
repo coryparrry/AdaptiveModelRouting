@@ -4,7 +4,11 @@ Add one package product and retain one router for each workload.
 
 ## Install
 
-The repository is private, so your Git or Xcode account needs read access. Add the `AdaptiveModelRouting` product to the app target and use `import AdaptiveModelRouting`. The existing `0.1.0` tag predates the current APIs; use the development branch or a reviewed commit until a new release is published.
+Add [AdaptiveModelRouting](https://github.com/coryparrry/AdaptiveModelRouting) to your app in Xcode or SwiftPM. Choose the `AdaptiveModelRouting` product and use `import AdaptiveModelRouting`.
+
+Version 0.3.0 includes the Apple adapter, routing policies and streaming. Use a local dependency on this checkout for <doc:AdaptiveSelection>, <doc:ValidatingAnswers>, <doc:CloudBudgets> and <doc:PreviewingRequests> until those additions ship.
+
+To see the router respond to rejected labels and compare five adaptive decisions without calling a model, run `swift run --package-path Demo RoutingWalkthrough` from the repository root on macOS 27+.
 
 ## Use the Apple adapter
 
@@ -20,6 +24,8 @@ let router = FoundationModelsRouter(
 
 let output = try await router.respond(to: transcript, policy: .localOnly)
 ```
+
+The Apple adapter has two destinations. The `.onDevice` route uses `SystemLanguageModel` and the `.cloud` route uses `PrivateCloudComputeLanguageModel` (PCC).
 
 The adapter uses fresh provider sessions. It counts the local transcript, including instructions, framing and structured-response schemas, and reserves the actual response limit. It checks readiness and known quota exhaustion only for permitted providers. Local-only requests do not construct a PCC model or inspect its readiness or quota.
 

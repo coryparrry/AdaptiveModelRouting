@@ -63,9 +63,17 @@ public nonisolated struct RoutingConfiguration: Sendable {
     public let conserveCloudQuota: Bool
     /// Halves the weight of older measurements across this elapsed interval, in addition to recency rank.
     public let predictionHalfLife: TimeInterval
+    /// Additional preference signals for automatic requests without a validator.
+    public let factors: RoutingFactors
+    /// Restricts cloud dispatches across all policies and all providers.
+    public let cloudNetwork: RoutingCloudNetwork
+    /// Minimum first-update advantage after subtracting any extra completion time, in seconds.
+    public let minimumFirstUpdateSavingSeconds: TimeInterval
 
     /// Chooses the lowest weighted latency after calibration, without margins or variability penalties.
-    public static var fastest: Self { .init() }
+    public static let fastest: Self = .init(factors: [])
+    /// Adapts to deadlines, network cost, device pressure and active work. Limits routine probes.
+    public static var adaptive: Self { .init(calibration: .paired(refreshEvery: 10), factors: .all) }
     /// Opts into a 350 ms/25% local saving requirement and a one-deviation cloud preference.
     public static var balanced: Self {
         .init(minimumLocalSavingSeconds: 0.35, minimumLocalSavingFraction: 0.25, variabilityAllowance: 1)
@@ -91,10 +99,13 @@ public nonisolated struct RoutingConfiguration: Sendable {
         localRefreshInterval: TimeInterval = 1_800, sampleLifetime: TimeInterval = 7 * 86_400,
         variabilityAllowance: Double = 0, requestDeadline: RoutingDeadline = .after(.seconds(60)),
         calibration: RoutingCalibration = .paired(), conserveCloudQuota: Bool = true,
-        predictionHalfLife: TimeInterval = 300
+        predictionHalfLife: TimeInterval = 300,
+        factors: RoutingFactors = [], cloudNetwork: RoutingCloudNetwork = .any,
+        minimumFirstUpdateSavingSeconds: TimeInterval = 0.1
     ) {
         precondition(localResponseReserve >= 0)
         precondition(minimumLocalSavingSeconds.isFinite && minimumLocalSavingSeconds >= 0)
+        precondition(minimumFirstUpdateSavingSeconds.isFinite && minimumFirstUpdateSavingSeconds >= 0)
         precondition(minimumLocalSavingFraction.isFinite && (0...1).contains(minimumLocalSavingFraction))
         precondition(slowCloudAfter > .zero)
         precondition(minimumSamples > 0 && predictionSampleLimit >= minimumSamples && predictionSampleLimit <= 128)
@@ -124,6 +135,9 @@ public nonisolated struct RoutingConfiguration: Sendable {
         self.calibration = calibration
         self.conserveCloudQuota = conserveCloudQuota
         self.predictionHalfLife = predictionHalfLife
+        self.factors = factors
+        self.cloudNetwork = cloudNetwork
+        self.minimumFirstUpdateSavingSeconds = minimumFirstUpdateSavingSeconds
     }
 
     /// Overrides selected preset values while retaining validation and all unspecified settings.
@@ -135,7 +149,9 @@ public nonisolated struct RoutingConfiguration: Sendable {
         cloudRetryInterval: TimeInterval? = nil, localRefreshInterval: TimeInterval? = nil,
         sampleLifetime: TimeInterval? = nil, variabilityAllowance: Double? = nil,
         requestDeadline: RoutingDeadline? = nil, calibration: RoutingCalibration? = nil,
-        conserveCloudQuota: Bool? = nil, predictionHalfLife: TimeInterval? = nil
+        conserveCloudQuota: Bool? = nil, predictionHalfLife: TimeInterval? = nil,
+        factors: RoutingFactors? = nil, cloudNetwork: RoutingCloudNetwork? = nil,
+        minimumFirstUpdateSavingSeconds: TimeInterval? = nil
     ) {
         self.init(localResponseReserve: localResponseReserve ?? preset.localResponseReserve,
             minimumLocalSavingSeconds: minimumLocalSavingSeconds ?? preset.minimumLocalSavingSeconds,
@@ -152,6 +168,8 @@ public nonisolated struct RoutingConfiguration: Sendable {
             requestDeadline: requestDeadline ?? preset.requestDeadline,
             calibration: calibration ?? preset.calibration,
             conserveCloudQuota: conserveCloudQuota ?? preset.conserveCloudQuota,
-            predictionHalfLife: predictionHalfLife ?? preset.predictionHalfLife)
+            predictionHalfLife: predictionHalfLife ?? preset.predictionHalfLife,
+            factors: factors ?? preset.factors, cloudNetwork: cloudNetwork ?? preset.cloudNetwork,
+            minimumFirstUpdateSavingSeconds: minimumFirstUpdateSavingSeconds ?? preset.minimumFirstUpdateSavingSeconds)
     }
 }

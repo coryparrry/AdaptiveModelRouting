@@ -50,6 +50,26 @@ public nonisolated enum RoutingReason: String, Sendable {
     case cloudBackoff, localBackoff, insufficientEvidence, cloudRefresh
     case localUnavailable, cloudUnavailable, localContextExceeded, noAvailableProvider
     case cloudQuotaConserved
+    /// The shared application allowance has no cloud dispatches left.
+    case cloudBudgetExhausted
+    /// Check a complete local answer before spending a cloud call.
+    case localFirst
+    /// Repeated local rejections and recent cloud acceptance favor cloud for this request.
+    case validationHistory
+    /// Only one provider has a majority of recent successes inside the remaining time.
+    case deadlineFit
+    /// Repeated comparable foreground calls on the other provider exhausted their generation deadlines.
+    case recentTimeouts
+    /// A constrained, expensive or weak path favors local generation.
+    case networkPressure
+    /// Serious or critical device heat favors cloud generation.
+    case thermalPressure
+    /// The other provider has work in flight on this router.
+    case providerBusy
+    /// A faster start saved more time than the extra wait for the complete stream.
+    case firstUpdate
+    /// The current connection does not meet the configured cloud dispatch requirement.
+    case cloudNetworkRestricted
 }
 
 /// Describes the original selection; the result's actual route may differ after recovery.
@@ -58,24 +78,34 @@ public nonisolated struct RoutingDecision: Equatable, Sendable {
     public let reason: RoutingReason
     public let localEstimate: RoutingEstimate?
     public let cloudEstimate: RoutingEstimate?
+    /// Present when app-defined checks determine the provider preference.
+    public let validationEvidence: RoutingValidationEvidence?
+    /// Transient signals considered during automatic selection when both providers were eligible.
+    public let assessment: RoutingAssessment?
 
     /// Creates a content-free explanation with optional predictions when enough evidence exists.
     public init(route: InferenceRoute, reason: RoutingReason,
-        localEstimate: RoutingEstimate? = nil, cloudEstimate: RoutingEstimate? = nil) {
+        localEstimate: RoutingEstimate? = nil, cloudEstimate: RoutingEstimate? = nil,
+        validationEvidence: RoutingValidationEvidence? = nil, assessment: RoutingAssessment? = nil) {
         self.route = route
         self.reason = reason
         self.localEstimate = localEstimate
         self.cloudEstimate = cloudEstimate
+        self.validationEvidence = validationEvidence
+        self.assessment = assessment
     }
 }
 
 /// Timing and disposition for one attempted operation, without prompts, outputs or raw errors.
 public nonisolated struct RoutingAttempt: Equatable, Sendable {
     /// A nil cloud response is unavailable rather than a successful inference.
-    public enum Outcome: String, Sendable { case succeeded, unavailable, failed, cancelled, timedOut }
+    public enum Outcome: String, Sendable { case succeeded, unavailable, failed, cancelled, timedOut, rejected }
     public let route: InferenceRoute
     public let seconds: Double
     public let outcome: Outcome
+    /// Time to the first snapshot when measurement is enabled. For a promoted probe, this is
+    /// the wait from foreground recovery to publication of the probe's final snapshot.
+    public let firstUpdateSeconds: Double?
 }
 
 /// Distinguishes a usable result from a caller-owned recovery or availability decision.

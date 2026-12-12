@@ -24,7 +24,11 @@ Build with an iOS/macOS 27 SDK. Core APIs support iOS/macOS 26; the Apple adapte
 
 ### Guides
 - <doc:GettingStarted>
+- <doc:AdaptiveSelection>
 - <doc:PoliciesAndDeadlines>
+- <doc:PreviewingRequests>
+- <doc:ValidatingAnswers>
+- <doc:CloudBudgets>
 - <doc:StreamingResponses>
 - <doc:CalibrationAndStorage>
 - <doc:ValidationAndSample>
@@ -36,10 +40,18 @@ Build with an iOS/macOS 27 SDK. Core APIs support iOS/macOS 26; the Apple adapte
 ### Routing and customization
 - ``AdaptiveRouter``
 - ``RoutingConfiguration``
+- ``RoutingFactors``
+- ``RoutingConditions``
+- ``RoutingCloudNetwork``
+- ``RoutingResponseMode``
 - ``RoutingCalibration``
 - ``RoutingPolicy``
 - ``RoutingWorkload``
 - ``RoutingAvailability``
+- ``RoutingCloudBudget``
+- ``RoutingValidator``
+- ``RoutingValidationEvidence``
+- ``RoutingValidationError``
 - ``InferenceExecutor``
 - ``InferenceRoute``
 
@@ -50,9 +62,11 @@ Build with an iOS/macOS 27 SDK. Core APIs support iOS/macOS 26; the Apple adapte
 - ``RoutingRequestError``
 
 ### Explanations and calibration
+- ``RoutingPreview``
 - ``RoutingResult``
 - ``RoutingResultStatus``
 - ``RoutingDecision``
+- ``RoutingAssessment``
 - ``RoutingReason``
 - ``RoutingEstimate``
 - ``RoutingAttempt``

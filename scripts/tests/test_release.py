@@ -3,6 +3,7 @@
 import json
 import tempfile
 import unittest
+from itertools import product
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -64,6 +65,24 @@ class ReleaseTests(unittest.TestCase):
             ref.return_value = COMMIT
             with self.assertRaisesRegex(ValueError, "already has a Git tag"):
                 release.resolve(TAG, COMMIT)
+
+    def test_retargeted_draft_property(self):
+        """Only matching unpublished drafts can stage a reviewed replacement commit."""
+        for target, main, source, tagged in product([False, True], repeat=4):
+            draft = dict(DRAFT, target_commitish=OTHER_COMMIT if target else COMMIT)
+            versions = {"main": TAG if main else "v0.0.0", OTHER_COMMIT: TAG if source else "v0.0.0"}
+            with (self.subTest(target=target, main=main, source=source, tagged=tagged),
+                  patch.object(release, "find_release", return_value=draft),
+                  patch.object(release, "tag_commit", return_value=OTHER_COMMIT if tagged else None),
+                  patch.object(release, "manifest_tag", side_effect=versions.__getitem__),
+                  patch.object(release, "require_main_commit") as check):
+                if target and main and source and not tagged:
+                    self.assertEqual(release.resolve(TAG, OTHER_COMMIT), draft)
+                    check.assert_called_once_with(OTHER_COMMIT)
+                else:
+                    with self.assertRaises(ValueError):
+                        release.resolve(TAG, OTHER_COMMIT)
+                    check.assert_not_called()
 
     def test_candidate_belongs_to_current_main(self):
         """Accept a release commit on main and reject an unrelated or removed commit."""

@@ -12,6 +12,8 @@ Apply hard provider constraints independently of timing preferences.
 
 Presets tune latency policy and never override these constraints. `.qualityFirst` expresses a stronger cloud preference; it does not evaluate generated quality. If local quality is unacceptable for a task, use `.cloudRequired`.
 
+Set `cloudNetwork: .unrestrictedWiFiOrWired` to block cloud dispatch on unknown or restricted paths, including for `.cloudRequired`. The `.network` factor alone can still allow fallback. See <doc:AdaptiveSelection> for the exact path requirements.
+
 When a provider fails and its fallback loses eligibility before dispatch, the caller receives the original provider error. Cancelling a background calibration call also preserves that error if the request later needs the cancelled call for recovery. A cloud provider that runs and returns nil continues to report unavailability.
 
 ## One request budget
@@ -32,6 +34,8 @@ let result = try await router.respond(
 ```
 
 Use `.unlimited` explicitly to disable the budget. An invalid nonpositive deadline fails before provider work. Deadline expiry throws ``RoutingRequestError/deadlineExceeded`` and never starts another provider. An active attempt reports `.timedOut`; caller cancellation reports `.cancelled` and propagates `CancellationError`.
+
+With the `.deadline` factor, the router compares recent completions against the time left after preflight. Repeated comparable expirations can steer a later request toward the other permitted provider. This history lives only in memory.
 
 ## Cancellation and late work
 

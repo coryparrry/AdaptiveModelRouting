@@ -130,11 +130,14 @@ final class RoutingCalibrationCoordinator {
 
     /// Counts only requests eligible to use both providers; required cold/stale evidence probes immediately.
     func shouldProbe(required: Bool?, configuration: RoutingCalibration, route: InferenceRoute,
-        cloudInterval: TimeInterval, now: Date = .now
+        cloudInterval: TimeInterval, now: Date = .now, previewOnly: Bool = false
     ) -> Bool {
         guard !isRunning, !(route == .cloud && startupCloudCalibrationDeferred) else { return false }
-        return schedule.shouldProbe(required: required, configuration: configuration, route: route,
+        var next = schedule
+        let due = next.shouldProbe(required: required, configuration: configuration, route: route,
             cloudInterval: cloudInterval, now: now)
+        if !previewOnly { schedule = next }
+        return due
     }
 
     /// Detects cloud use between scheduling a probe and its worker starting.

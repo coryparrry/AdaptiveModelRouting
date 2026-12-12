@@ -11,7 +11,8 @@ extension FoundationModelsRouter {
                 let request = try await self.prepare(prompt: prompt, schema: nil, policy: policy, context: context)
                 let result = try await self.router.performStreaming(context: context, inputTokens: request.tokens,
                     localContextCapacity: request.capacity, policy: policy,
-                    workload: .init(expectedOutputTokens: request.options.maximumResponseTokens), availability: request.availability, calibrationIdentifier: request.identity,
+                    workload: request.workload, availability: request.availability, calibrationIdentifier: request.identity,
+                    cloudReadinessObserved: request.cloudReadinessObserved,
                     shouldFallback: { self.shouldFallback($0, $1) },
                     cloudPermission: { self.allowsCloud(policy: policy, calibration: $0) },
                     localPermission: { self.backend.availability(for: .localOnly).onDevice }, continuation: continuation,
@@ -31,7 +32,8 @@ extension FoundationModelsRouter {
                 let request = try await self.prepare(prompt: prompt, schema: Content.generationSchema, policy: policy, context: context)
                 let result = try await self.router.performStreaming(context: context, inputTokens: request.tokens,
                     localContextCapacity: request.capacity, policy: policy,
-                    workload: .init(expectedOutputTokens: request.options.maximumResponseTokens), availability: request.availability, calibrationIdentifier: request.identity,
+                    workload: request.workload, availability: request.availability, calibrationIdentifier: request.identity,
+                    cloudReadinessObserved: request.cloudReadinessObserved,
                     shouldFallback: { self.shouldFallback($0, $1) },
                     cloudPermission: { self.allowsCloud(policy: policy, calibration: $0) },
                     localPermission: { self.backend.availability(for: .localOnly).onDevice }, continuation: continuation,

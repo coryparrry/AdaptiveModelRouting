@@ -1,14 +1,14 @@
 # Release AdaptiveModelRouting
 
-Release Me uses Release Please to prepare a version and changelog PR from Conventional Commits on `main`. The first automated release starts from the existing `v0.1.0` tag and is expected to be `v0.2.0`.
+Release Me uses Release Please to prepare a version and changelog PR from Conventional Commits on `main`.
 
 ## Prepare the release
 
 1. In the repository's Actions settings, enable **Allow GitHub Actions to create and approve pull requests** so Release Please can open the PR. The workflow only creates or updates it. A maintainer uses **Approve workflows to run** on the bot PR if GitHub holds its checks for approval.
 2. Review the generated version, changelog, and migration notes. Wait for Swift validation on the PR before merging it. Release Me creates a GitHub draft at the merged commit and waits for it to be published before proposing another version. The draft has no stable Git tag.
-3. Run **Stage or publish Swift package** from `main` with the draft's tag and full commit SHA. Leave **Publish** unchecked to rehearse staging, including while the repository is private.
+3. Run **Stage or publish Swift package** from `main` with the draft's tag and full commit SHA. Leave **Publish** unchecked to rehearse staging.
 
-Staging runs the Xcode 27 suite on the exact draft commit. It covers Debug and Release tests, demo model tests, iOS cross-compilation, DocC, and documentation-comment coverage. The SwiftPM smoke test builds the single-import consumer pinned to the proposed version from a temporary Git repository and confirms the resolved commit.
+Staging runs the Xcode 27 suite on the exact draft commit. It covers Debug and Release tests, demo model tests, the offline routing walkthrough, iOS cross-compilation, DocC, and documentation-comment coverage. The SwiftPM smoke test builds the single-import consumer pinned to the proposed version from a temporary Git repository and confirms the resolved commit.
 
 GitHub runners need the Apple SDK to compile the adapter. All executable test flows, including demo tests that switch to Apple mode, use fixtures for inference. The consumer is compile-only. Hosted jobs require zero live Apple Intelligence or PCC calls and no Apple signing credentials.
 
@@ -27,5 +27,7 @@ A conflicting or orphaned tag stops the workflow for inspection. If publication 
 After the first public release and a successful anonymous SwiftPM smoke test, submit the repository URL to the [Swift Package Index](https://swiftpackageindex.com/add-a-package) once. Subsequent versions use the same GitHub release flow.
 
 ## Qualify live Apple inference separately
+
+On a supported Mac, run `swift run -c release --package-path Demo RoutingLocalCheck`. Record the commit, OS, preflight counts and outcome. The check uses a synthetic receipt, validates a complete response and checks the structured stream’s first-update and completion times. It runs locally with a zero-call cloud allowance. Ordinary CI only compiles the executable.
 
 Record live checks against the release SHA. On a supported Mac or physical iPhone with Apple Intelligence ready, a `.localOnly` generation and stream exercise the on-device path. Live PCC requires explicit opt-in, an entitled and signed consuming app, and a connection. Use synthetic prompts and record the requests made and their outcomes. Report any checks that were skipped or unavailable separately from hosted CI.

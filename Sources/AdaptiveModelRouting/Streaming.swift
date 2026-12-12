@@ -74,7 +74,8 @@ extension AdaptiveRouter {
     /// Shares profile measurement, diagnostics and hard policy enforcement with non-streaming requests.
     func performStreaming<Value: Sendable>(context: RoutingRequestContext, inputTokens: Int, localContextCapacity: Int,
         policy: RoutingPolicy, workload: RoutingWorkload, availability: RoutingAvailability,
-        calibrationIdentifier: String? = nil, shouldFallback: @escaping @MainActor (InferenceRoute, any Error) -> Bool,
+        calibrationIdentifier: String? = nil, cloudReadinessObserved: Bool = true,
+        shouldFallback: @escaping @MainActor (InferenceRoute, any Error) -> Bool,
         cloudPermission: @escaping @MainActor (Bool) -> Bool = { _ in true },
         localPermission: @escaping @MainActor () -> Bool = { true },
         continuation: AsyncThrowingStream<RoutingStreamEvent<Value>, any Error>.Continuation,
@@ -84,6 +85,7 @@ extension AdaptiveRouter {
         var published = false
         return try await performDetailed(context: context, inputTokens: inputTokens, localContextCapacity: localContextCapacity,
             policy: policy, workload: workload, availability: availability, calibrationIdentifier: calibrationIdentifier,
+            cloudReadinessObserved: cloudReadinessObserved, responseMode: .streaming,
             onDecision: { continuation.yield(.selected($0)) }, canFallback: { !published },
             shouldFallback: shouldFallback, cloudPermission: cloudPermission, localPermission: localPermission,
             onProbeFallback: { value, route in
@@ -113,6 +115,7 @@ extension AdaptiveRouter {
             var last: Value?
             for try await value in source.stream {
                 try context.checkActive()
+                context.recordFirstUpdate()
                 if let continuation {
                     if case .terminated = continuation.yield(.update(value, route: route)) { throw CancellationError() }
                     didPublish()

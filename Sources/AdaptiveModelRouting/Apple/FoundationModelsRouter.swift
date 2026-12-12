@@ -26,6 +26,7 @@ public final class FoundationModelsRouter {
     let instructions: String?
     private let options: GenerationOptions
     private let modelIdentifier: String
+    private let expectedResponseTokens: Int?
     let shouldFallback: (InferenceRoute, any Error) -> Bool
 
     /// Exposes current learned timings without requiring the caller to navigate the core router.
@@ -59,10 +60,12 @@ public final class FoundationModelsRouter {
         localModel: SystemLanguageModel? = nil,
         cloudModel: PrivateCloudComputeLanguageModel? = nil,
         modelIdentifier: String? = nil, persistence: RoutingPersistence = .disk,
+        cloudBudget: RoutingCloudBudget? = nil,
         shouldFallback: @escaping (InferenceRoute, any Error) -> Bool = { _, error in isRetryable(error) }
     ) {
         let component = "workload-" + SHA256.hash(data: Data(workload.utf8)).map { String(format: "%02x", $0) }.joined()
-        let router = AdaptiveRouter(directory: cacheRoot.appendingPathComponent(component), configuration: configuration, persistence: persistence)
+        let router = AdaptiveRouter(directory: cacheRoot.appendingPathComponent(component), configuration: configuration,
+            persistence: persistence, cloudBudget: cloudBudget)
         let identity = modelIdentifier ?? (localModel == nil && cloudModel == nil ? "apple-default-models" : UUID().uuidString)
         self.init(router: router, instructions: instructions, options: options,
             backend: AppleFoundationModelsBackend(local: localModel ?? .default, cloud: cloudModel), modelIdentifier: identity, shouldFallback: shouldFallback)
@@ -71,13 +74,24 @@ public final class FoundationModelsRouter {
     /// Injects SDK operations for deterministic tests without exposing a second public provider abstraction.
     init(router: AdaptiveRouter, instructions: String? = nil, options: GenerationOptions,
         backend: any FoundationModelsBackend, modelIdentifier: String = "apple-default-models",
+        expectedResponseTokens: Int? = nil,
         shouldFallback: @escaping (InferenceRoute, any Error) -> Bool = { _, error in isRetryable(error) }) {
         self.router = router
         self.instructions = instructions
         self.options = options
         self.backend = backend
         self.modelIdentifier = modelIdentifier
+        self.expectedResponseTokens = expectedResponseTokens
         self.shouldFallback = shouldFallback
+    }
+
+    /// Returns a view sharing this workload, budget and calibration, with an estimate for similar answers.
+    /// The estimate is capped at the generation limit. A nonpositive value clears the estimate.
+    /// This never changes generation options or the space reserved for the response.
+    public func expectingResponseTokens(_ count: Int) -> FoundationModelsRouter {
+        FoundationModelsRouter(router: router, instructions: instructions, options: options, backend: backend,
+            modelIdentifier: modelIdentifier, expectedResponseTokens: count > 0 ? count : nil,
+            shouldFallback: shouldFallback)
     }
 
     /// Maps explicit Apple transport, quota and service failures while preserving refusals and invalid requests.
@@ -99,32 +113,35 @@ public final class FoundationModelsRouter {
     }
 
     /// Generates plain text or throws a typed no-result error; provider errors remain unchanged.
-    public func respond(to prompt: String, policy: RoutingPolicy = .automatic, deadline: RoutingDeadline? = nil) async throws -> String {
-        let result = try await respondDetailed(to: prompt, policy: policy, deadline: deadline)
+    public func respond(to prompt: String, policy: RoutingPolicy = .automatic, deadline: RoutingDeadline? = nil,
+        validator: RoutingValidator<String>? = nil) async throws -> String {
+        let result = try await respondDetailed(to: prompt, policy: policy, deadline: deadline, validator: validator)
         guard let value = result.value else { throw FoundationModelsAdapterError.noResult(result.status) }
         return value
     }
 
     /// Generates a concrete Generable type with schema-aware local context accounting.
     public func respond<Content: Generable>(to prompt: String, generating: Content.Type,
-        policy: RoutingPolicy = .automatic, deadline: RoutingDeadline? = nil) async throws -> Content {
-        let result = try await respondDetailed(to: prompt, generating: generating, policy: policy, deadline: deadline)
+        policy: RoutingPolicy = .automatic, deadline: RoutingDeadline? = nil,
+        validator: RoutingValidator<Content>? = nil) async throws -> Content {
+        let result = try await respondDetailed(to: prompt, generating: generating, policy: policy, deadline: deadline, validator: validator)
         guard let value = result.value else { throw FoundationModelsAdapterError.noResult(result.status) }
         return value
     }
 
     /// Returns text with selection reason, actual route and content-free attempt timing.
     public func respondDetailed(to prompt: String, policy: RoutingPolicy = .automatic, deadline: RoutingDeadline? = nil,
-        onAttempt: ((RoutingAttempt) -> Void)? = nil) async throws -> RoutingResult<String> {
-        try await execute(prompt: prompt, schema: nil, policy: policy, deadline: deadline, onAttempt: onAttempt) { route, options in
+        validator: RoutingValidator<String>? = nil, onAttempt: ((RoutingAttempt) -> Void)? = nil) async throws -> RoutingResult<String> {
+        try await execute(prompt: prompt, schema: nil, policy: policy, deadline: deadline, validator: validator, onAttempt: onAttempt) { route, options in
             try await self.backend.text(route: route, prompt: prompt, instructions: self.instructions, options: options)
         }
     }
 
     /// Returns typed output with diagnostics, tokenizing the same schema supplied to generation.
     public func respondDetailed<Content: Generable>(to prompt: String, generating: Content.Type,
-        policy: RoutingPolicy = .automatic, deadline: RoutingDeadline? = nil, onAttempt: ((RoutingAttempt) -> Void)? = nil) async throws -> RoutingResult<Content> {
-        try await execute(prompt: prompt, schema: Content.generationSchema, policy: policy, deadline: deadline, onAttempt: onAttempt) { route, options in
+        policy: RoutingPolicy = .automatic, deadline: RoutingDeadline? = nil,
+        validator: RoutingValidator<Content>? = nil, onAttempt: ((RoutingAttempt) -> Void)? = nil) async throws -> RoutingResult<Content> {
+        try await execute(prompt: prompt, schema: Content.generationSchema, policy: policy, deadline: deadline, validator: validator, onAttempt: onAttempt) { route, options in
             try await self.backend.structured(route: route, prompt: prompt, instructions: self.instructions,
                 options: options, generating: generating)
         }
@@ -132,14 +149,15 @@ public final class FoundationModelsRouter {
 
     /// Shares preflight and generation under the same request deadline and profile identity.
     private func execute<Value>(prompt: String, schema: GenerationSchema?, policy: RoutingPolicy,
-        deadline: RoutingDeadline?, onAttempt: ((RoutingAttempt) -> Void)?,
+        deadline: RoutingDeadline?, validator: RoutingValidator<Value>?, onAttempt: ((RoutingAttempt) -> Void)?,
         generate: @escaping @MainActor (InferenceRoute, GenerationOptions) async throws -> Value
     ) async throws -> RoutingResult<Value> {
         try await router.withRequest(deadline: deadline, onAttempt: onAttempt) { context in
             let prepared = try await self.prepare(prompt: prompt, schema: schema, policy: policy, context: context)
             let result = try await self.router.performDetailed(context: context, inputTokens: prepared.tokens,
                 localContextCapacity: prepared.capacity, policy: policy,
-                workload: .init(expectedOutputTokens: prepared.options.maximumResponseTokens), availability: prepared.availability, calibrationIdentifier: prepared.identity,
+                workload: prepared.workload, availability: prepared.availability, calibrationIdentifier: prepared.identity,
+                cloudReadinessObserved: prepared.cloudReadinessObserved, validator: validator,
                 shouldFallback: { self.shouldFallback($0, $1) },
                 cloudPermission: { self.allowsCloud(policy: policy, calibration: $0) },
                 localPermission: { self.backend.availability(for: .localOnly).onDevice },
@@ -151,7 +169,11 @@ public final class FoundationModelsRouter {
 
     /// Rechecks current provider/quota eligibility without treating quota protection as a latency score.
     func availability(for policy: RoutingPolicy) -> RoutingAvailability {
-        backend.availability(for: policy).restricted(to: policy, conserveQuota: router.configuration.conserveCloudQuota)
+        if !router.allowsCloudOnCurrentNetwork || router.cloudBudget?.remainingCalls == 0 {
+            let local = policy != .cloudRequired && backend.availability(for: .localOnly).onDevice
+            return .init(onDevice: local, cloud: false)
+        }
+        return backend.availability(for: policy).restricted(to: policy, conserveQuota: router.configuration.conserveCloudQuota)
     }
 
     /// Checks quota again at the last adapter boundary before an inference operation is created.
@@ -164,7 +186,10 @@ public final class FoundationModelsRouter {
     struct PreparedRequest {
         let tokens: Int
         let capacity: Int
+        let workload: RoutingWorkload
         let availability: RoutingAvailability
+        /// A budget or network restriction carries no information about provider readiness.
+        let cloudReadinessObserved: Bool
         let options: GenerationOptions
         let identity: String
         let tokenizationError: (any Error)?
@@ -212,7 +237,12 @@ public final class FoundationModelsRouter {
                 cloud: current.cloud, cloudQuota: current.cloudQuota)
         }
         try context.checkActive()
+        // The unhinted representation keeps old caches usable. Hints never change the model identity.
+        let workload = expectedResponseTokens.map { RoutingWorkload(expectedOutputTokens: $0, maximumResponseTokens: limit) }
+            ?? RoutingWorkload(expectedOutputTokens: limit)
         return PreparedRequest(tokens: tokens, capacity: availability.onDevice ? backend.localContextCapacity : 0,
-            availability: availability, options: options, identity: identity, tokenizationError: tokenizationError)
+            workload: workload, availability: availability, cloudReadinessObserved: policy != .localOnly &&
+                router.allowsCloudOnCurrentNetwork && router.cloudBudget?.remainingCalls != 0,
+            options: options, identity: identity, tokenizationError: tokenizationError)
     }
 }

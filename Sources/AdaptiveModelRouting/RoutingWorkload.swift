@@ -17,27 +17,55 @@ public nonisolated struct RoutingWorkload: Codable, Equatable, Sendable {
 
     /// Expected response length; nil compares only against other unspecified lengths.
     public let expectedOutputTokens: Int?
+    /// Generation cap reserved for local capacity even when a shorter response is expected.
+    /// Custom providers must enforce their own generation limit.
+    public let maximumResponseTokens: Int?
     /// The local provider's session state for this request.
     public let localSession: SessionState
     /// The cloud provider's session state for this request.
     public let cloudSession: SessionState
 
-    /// Supplies a nonnegative expected response length and each provider's session state.
+    /// Supplies an expected response length, an optional generation cap and each provider's session state.
     public init(
-        expectedOutputTokens: Int? = nil,
+        expectedOutputTokens: Int? = nil, maximumResponseTokens: Int? = nil,
         localSession: SessionState = .fresh, cloudSession: SessionState = .fresh
     ) {
         if let expectedOutputTokens { precondition(expectedOutputTokens >= 0) }
-        self.expectedOutputTokens = expectedOutputTokens
+        if let maximumResponseTokens { precondition(maximumResponseTokens >= 0) }
+        self.expectedOutputTokens = expectedOutputTokens.map { min($0, maximumResponseTokens ?? $0) }
+        self.maximumResponseTokens = maximumResponseTokens
         self.localSession = localSession
         self.cloudSession = cloudSession
     }
 
-    /// Compares response lengths and the selected provider's session state independently.
+    /// Restores the same capped estimate as a new workload and rejects negative token counts.
+    public init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        /// Report the offending key before the initializer checks its preconditions.
+        func tokenCount(_ key: CodingKeys) throws -> Int? {
+            let count = try fields.decodeIfPresent(Int.self, forKey: key)
+            if let count, count < 0 {
+                throw DecodingError.dataCorruptedError(forKey: key, in: fields,
+                    debugDescription: "Token counts must be nonnegative.")
+            }
+            return count
+        }
+        try self.init(expectedOutputTokens: tokenCount(.expectedOutputTokens),
+            maximumResponseTokens: tokenCount(.maximumResponseTokens),
+            localSession: fields.decode(SessionState.self, forKey: .localSession),
+            cloudSession: fields.decode(SessionState.self, forKey: .cloudSession))
+    }
+
+    /// A likely response length never reduces the space needed for the full answer.
+    func responseReserve(minimum: Int) -> Int {
+        max(minimum, expectedOutputTokens ?? 0, maximumResponseTokens ?? 0)
+    }
+
+    /// Keeps explicit estimates separate from legacy cap-only observations and other generation limits.
     func isComparable(to other: Self, model: InferenceRoute, tolerance: Double = 0.25) -> Bool {
         let session = model == .cloud ? cloudSession : localSession
         let otherSession = model == .cloud ? other.cloudSession : other.localSession
-        guard session == otherSession else { return false }
+        guard session == otherSession, maximumResponseTokens == other.maximumResponseTokens else { return false }
         switch (expectedOutputTokens, other.expectedOutputTokens) {
         case (nil, nil): return true
         case let (expected?, observed?):

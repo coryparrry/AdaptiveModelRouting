@@ -131,6 +131,8 @@ def validate(args: argparse.Namespace, artifacts: Path, results: list) -> None:
     if not args.skip_demo:
         run_step("sample-tests", ["swift", "test", "--package-path", "Demo", "--scratch-path",
                  str(artifacts / "demo-build"), *cache], artifacts, environment, results)
+        run_step("routing-walkthrough", ["swift", "run", "--package-path", "Demo", "--scratch-path",
+                 str(artifacts / "demo-build"), *cache, "RoutingWalkthrough"], artifacts, environment, results)
     if not args.skip_ios:
         ios_sdk = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], text=True).strip()
         ios_build = ["swift", "build", "--triple", "arm64-apple-ios26.0", "--sdk", ios_sdk,

@@ -6,7 +6,7 @@ The reporting code is an optional SwiftPM product. It starts disabled. Cloudflar
 
 ## Use from an app
 
-Add the **AdaptiveModelRoutingUsage** product to the app target alongside **AdaptiveModelRouting**. This product first ships in a release after `v0.2.0`. The collector is configured for the proposed `v0.3.0` release. Create one reporter per app process and supply the Worker’s HTTPS URL ending in `/v1/used`. The app obtains consent before enabling reporting and calls `setEnabled(false)` if consent is withdrawn.
+Add the **AdaptiveModelRoutingUsage** product to the app target alongside **AdaptiveModelRouting**. This optional product shipped in `v0.3.0`. Create one reporter per app process and supply the Worker’s HTTPS URL ending in `/v1/used`. The app obtains consent before enabling reporting and calls `setEnabled(false)` if consent is withdrawn.
 
 ```swift
 import AdaptiveModelRoutingUsage

@@ -23,6 +23,8 @@ public nonisolated struct PerformanceProfile: Codable, Sendable {
         public let model: InferenceRoute
         public let tokens: Int
         public let seconds: Double
+        /// First provider snapshot for a successful, measured stream. Absent in older histories.
+        public let firstUpdateSeconds: TimeInterval?
         public let connection: Connection
         public let date: Date
         /// Missing metadata in older caches represents fresh sessions with unspecified output size.
@@ -42,6 +44,25 @@ public nonisolated struct PerformanceProfile: Codable, Sendable {
 
     public private(set) var samples: [Sample] = []
     public private(set) var failures: [Failure] = []
+    /// Optional so version-one caches without app validation evidence still decode.
+    private var validation: ValidationHistory?
+    /// Brief deadline misses never leave memory, even when the rest of the profile goes to disk.
+    var deadlines = DeadlineHistory()
+
+    /// Keeps the existing disk format independent of transient request state.
+    private enum CodingKeys: String, CodingKey { case samples, failures, validation }
+
+    /// Rejections can be the only new evidence gathered while a disk cache is locked.
+    var hasObservations: Bool { validation != nil || !samples.isEmpty || !failures.isEmpty }
+
+    /// Keeps semantic verdicts independent of provider health and timing observations.
+    mutating func recordValidation(_ accepted: Bool, model: InferenceRoute, rule: ValidationRule,
+        tokens: Int, workload: RoutingWorkload, now: Date) {
+        guard tokens > 0 else { return }
+        if validation == nil { validation = .init() }
+        validation?.record(accepted, model: model, rule: rule, tokens: tokens, workload: workload, now: now)
+    }
+
     /// Creates an empty history that initially prefers the cloud model.
     public init() {}
 
@@ -49,29 +70,39 @@ public nonisolated struct PerformanceProfile: Codable, Sendable {
     public func choose(
         inputTokens: Int, localCapacity: Int, connection: Connection, now: Date,
         configuration: RoutingConfiguration = .fastest,
-        policy: RoutingPolicy = .automatic, workload: RoutingWorkload = .init(), lastCloudUse: Date? = nil
+        policy: RoutingPolicy = .automatic, workload: RoutingWorkload = .init(), lastCloudUse: Date? = nil,
+        conditions: RoutingConditions = .init(), deadline: RoutingDeadline? = nil, responseMode: RoutingResponseMode = .complete
     ) -> InferenceRoute {
         decision(inputTokens: inputTokens, localCapacity: localCapacity, connection: connection,
-            now: now, configuration: configuration, policy: policy, workload: workload, lastCloudUse: lastCloudUse).route
+            now: now, configuration: configuration, policy: policy, workload: workload, lastCloudUse: lastCloudUse,
+            conditions: conditions, deadline: deadline, responseMode: responseMode).route
     }
 
     /// Explains request constraints, availability, health, calibration and predicted-latency decisions.
+    /// Standalone predictions use the supplied connection as observed. Live routers also check the native path.
     public func decision(
         inputTokens: Int, localCapacity: Int, connection: Connection, now: Date,
         configuration: RoutingConfiguration = .fastest, policy: RoutingPolicy = .automatic,
-        workload: RoutingWorkload = .init(), availability: RoutingAvailability = .init(), lastCloudUse: Date? = nil
+        workload: RoutingWorkload = .init(), availability: RoutingAvailability = .init(), lastCloudUse: Date? = nil,
+        conditions: RoutingConditions = .init(), deadline: RoutingDeadline? = nil, responseMode: RoutingResponseMode = .complete
     ) -> RoutingDecision {
         executionDecision(inputTokens: inputTokens, localCapacity: localCapacity, connection: connection, now: now,
             configuration: configuration, policy: policy, workload: workload, availability: availability,
-            lastCloudUse: lastCloudUse, lastLocalLearning: nil)
+            lastCloudUse: lastCloudUse, lastLocalLearning: nil, conditions: conditions, deadline: deadline,
+            pathReady: true, responseMode: responseMode)
     }
 
     /// Includes owner-managed local learning permission without changing the standalone prediction contract.
     func executionDecision(inputTokens: Int, localCapacity: Int, connection: Connection, now: Date,
         configuration: RoutingConfiguration, policy: RoutingPolicy, workload: RoutingWorkload,
-        availability: RoutingAvailability, lastCloudUse: Date?, lastLocalLearning: Date?
+        availability: RoutingAvailability, lastCloudUse: Date?, lastLocalLearning: Date?,
+        validationRule: ValidationRule? = nil, conditions: RoutingConditions = .init(),
+        deadline: RoutingDeadline? = nil, pathReady: Bool, responseMode: RoutingResponseMode = .complete
     ) -> RoutingDecision {
         let availability = availability.restricted(to: policy, conserveQuota: configuration.conserveCloudQuota)
+        if policy != .localOnly, !configuration.cloudNetwork.permits(connection, pathReady: pathReady) {
+            return .init(route: availability.onDevice ? .onDevice : .cloud, reason: .cloudNetworkRestricted)
+        }
         if policy == .cloudRequired { return .init(route: .cloud, reason: .cloudRequired) }
         if policy == .localOnly { return .init(route: .onDevice, reason: .localOnly) }
         if !availability.onDevice && !availability.cloud { return .init(route: .cloud, reason: .noAvailableProvider) }
@@ -87,16 +118,38 @@ public nonisolated struct PerformanceProfile: Codable, Sendable {
                 && now.timeIntervalSince($0.date) < configuration.failureBackoff
         }) { return .init(route: .onDevice, reason: .cloudBackoff) }
         guard InferenceExecutor.fitsLocal(inputTokens: inputTokens, localCapacity: localCapacity,
-            responseReserve: max(configuration.localResponseReserve, workload.expectedOutputTokens ?? 0))
+            responseReserve: workload.responseReserve(minimum: configuration.localResponseReserve))
             else { return .init(route: .cloud, reason: .localContextExceeded) }
         if failures.contains(where: {
             $0.model == .onDevice && now.timeIntervalSince($0.date) >= 0
                 && now.timeIntervalSince($0.date) < configuration.failureBackoff
         }) { return .init(route: .cloud, reason: .localBackoff) }
+        if let validationRule {
+            return (validation ?? .init()).decision(rule: validationRule, tokens: inputTokens,
+                workload: workload, now: now, configuration: configuration)
+        }
         let localSamples = comparable(.onDevice, tokens: inputTokens, workload: workload,
             connection: connection, now: now, configuration: configuration)
         let cloudSamples = comparable(.cloud, tokens: inputTokens, workload: workload,
             connection: connection, now: now, configuration: configuration)
+        let base = latencyDecision(localSamples: localSamples, cloudSamples: cloudSamples,
+            inputTokens: inputTokens, workload: workload, connection: connection, now: now,
+            configuration: configuration, lastCloudUse: lastCloudUse, lastLocalLearning: lastLocalLearning)
+        let budget = deadline ?? configuration.requestDeadline
+        let timeouts = deadlines.counts(tokens: inputTokens, workload: workload, mode: responseMode,
+            deadline: budget, connection: connection, now: now, configuration: configuration)
+        guard let assessment = RoutingAssessment.evaluate(configuration: configuration, conditions: conditions, now: now,
+            connection: connection, deadline: budget, responseMode: responseMode, preferred: base.route,
+            timeouts: timeouts, local: localSamples, cloud: cloudSamples) else { return base }
+        let (route, reason) = assessment.preference(configuration: configuration, baseline: base) ?? (base.route, base.reason)
+        return .init(route: route, reason: reason, localEstimate: base.localEstimate,
+            cloudEstimate: base.cloudEstimate, assessment: assessment)
+    }
+
+    /// Preserves latency, learning and refresh behavior when no additional preference applies.
+    private func latencyDecision(localSamples: [Sample], cloudSamples: [Sample], inputTokens: Int,
+        workload: RoutingWorkload, connection: Connection, now: Date, configuration: RoutingConfiguration,
+        lastCloudUse: Date?, lastLocalLearning: Date?) -> RoutingDecision {
         let lastLocal = localSamples.first?.date ?? .distantPast
         if configuration.calibration == .singleProvider,
            (localSamples.count < configuration.minimumSamples
@@ -169,14 +222,16 @@ public nonisolated struct PerformanceProfile: Codable, Sendable {
     /// Returns nil for ineligible requests, true for missing/stale evidence and false for cadence-only probes.
     func needsCalibration(inputTokens: Int, localCapacity: Int, connection: Connection, now: Date,
         configuration: RoutingConfiguration, policy: RoutingPolicy, workload: RoutingWorkload,
-        availability: RoutingAvailability, decision: RoutingDecision
+        availability: RoutingAvailability, decision: RoutingDecision, pathReady: Bool
     ) -> Bool? {
         guard case .paired = configuration.calibration, policy == .automatic,
+              decision.assessment?.defersCalibration != true,
+              configuration.cloudNetwork.permits(connection, pathReady: pathReady),
               inputTokens > 0, availability.onDevice, availability.cloud,
               connection.kind != .offline,
               (decision.route == .cloud || availability.permitsCloudCalibration),
               InferenceExecutor.fitsLocal(inputTokens: inputTokens, localCapacity: localCapacity,
-                  responseReserve: max(configuration.localResponseReserve, workload.expectedOutputTokens ?? 0)),
+                  responseReserve: workload.responseReserve(minimum: configuration.localResponseReserve)),
               !failures.contains(where: {
                   ($0.model == .onDevice || $0.connection == connection)
                       && now.timeIntervalSince($0.date) >= 0
@@ -194,15 +249,16 @@ public nonisolated struct PerformanceProfile: Codable, Sendable {
     public mutating func record(
         model: InferenceRoute, tokens: Int, seconds: Double,
         connection: Connection, now: Date, workload: RoutingWorkload = .init(),
-        configuration: RoutingConfiguration = .fastest
+        configuration: RoutingConfiguration = .fastest, firstUpdateSeconds: TimeInterval? = nil
     ) {
         record(model: model, tokens: tokens, seconds: seconds, connection: connection, now: now,
-            workload: workload, configuration: configuration, comparisonID: nil)
+            workload: workload, configuration: configuration, comparisonID: nil, firstUpdateSeconds: firstUpdateSeconds)
     }
 
     /// Records matched successful lanes in either completion order, retaining the comparison on the cloud sample.
     mutating func record(model: InferenceRoute, tokens: Int, seconds: Double, connection: Connection,
-        now: Date, workload: RoutingWorkload, configuration: RoutingConfiguration, comparisonID: UUID?
+        now: Date, workload: RoutingWorkload, configuration: RoutingConfiguration, comparisonID: UUID?,
+        firstUpdateSeconds: TimeInterval? = nil
     ) {
         guard seconds.isFinite, seconds > 0, tokens >= 0 else { return }
         failures.removeAll { $0.model == model && (model == .onDevice || $0.connection == connection) }
@@ -212,7 +268,8 @@ public nonisolated struct PerformanceProfile: Codable, Sendable {
         let matched = comparisonID.flatMap { id in samples.lastIndex { $0.comparisonID == id && $0.model != model } }
         let localSeconds = model == .cloud ? matched.map { samples[$0].seconds } : nil
         if model == .onDevice, let matched { samples[matched].localComparisonSeconds = seconds }
-        samples.append(Sample(model: model, tokens: tokens, seconds: seconds, connection: connection,
+        let first = firstUpdateSeconds.flatMap { $0 >= 0 && $0 <= seconds ? $0 : nil }
+        samples.append(Sample(model: model, tokens: tokens, seconds: seconds, firstUpdateSeconds: first, connection: connection,
             date: now, workload: workload, comparisonID: comparisonID, localComparisonSeconds: localSeconds))
         trimSamples(for: model)
     }
@@ -241,6 +298,7 @@ public nonisolated struct PerformanceProfile: Codable, Sendable {
 
     /// Discards old cloud assumptions when the observed network path changes.
     public mutating func changedConnection(_ connection: Connection) {
+        deadlines.clearCloud()
         samples.removeAll { $0.model == .cloud && $0.connection == connection }
         failures.removeAll { $0.model == .cloud && $0.connection == connection }
     }
@@ -281,7 +339,12 @@ public nonisolated struct PerformanceProfile: Codable, Sendable {
     mutating func restorePrior(_ saved: Self, recovery: CacheRecovery, configuration: RoutingConfiguration) {
         var combined = saved
         for connection in recovery.invalidatedPaths { combined.changedConnection(connection) }
+        combined.deadlines = deadlines
         combined.failures.removeAll(where: recovery.cleared)
+        if let validation {
+            if combined.validation == nil { combined.validation = .init() }
+            combined.validation?.append(validation)
+        }
         combined.samples.append(contentsOf: samples)
         combined.trimSamples(for: .onDevice)
         combined.trimSamples(for: .cloud)

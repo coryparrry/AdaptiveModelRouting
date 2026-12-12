@@ -54,7 +54,7 @@ final class QuotaStabilityTests: XCTestCase {
     ) -> RoutingDecision {
         profile.executionDecision(inputTokens: 100, localCapacity: capacity, connection: .init(kind: .wifi),
             now: Date(timeIntervalSinceReferenceDate: 10), configuration: configuration, policy: policy,
-            workload: .init(), availability: availability, lastCloudUse: nil, lastLocalLearning: consumed)
+            workload: .init(), availability: availability, lastCloudUse: nil, lastLocalLearning: consumed, pathReady: true)
     }
 
     /// Sustained local degradation promotes cloud after the configured number of confirmations.

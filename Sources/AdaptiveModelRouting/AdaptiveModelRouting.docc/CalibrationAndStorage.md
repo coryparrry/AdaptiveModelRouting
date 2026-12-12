@@ -4,7 +4,7 @@ Control learned timings without retaining inference content.
 
 ## Automatic paired learning
 
-When both providers are eligible and lack timings, automatic routing initially selects cloud. It can run the same request locally to learn how the two providers compare. Use this policy for workloads where either model can produce an acceptable answer.
+With the default preset and no validator, automatic routing initially selects cloud when both providers are eligible and lack timings. It can run the same request locally to learn how the two providers compare. Use this policy for workloads where either model can produce an acceptable answer.
 
 Only the selected provider publishes text or streaming snapshots. The secondary provider runs concurrently, and its output is discarded after calibration unless a recoverable foreground failure needs that existing call for fallback. Foreground success does not wait for secondary completion. Secondary timings and outcomes appear in `lastCalibrationAttempt`, independently of foreground `attempts` and `onAttempt` callbacks.
 
@@ -28,9 +28,12 @@ Presets control how much faster local inference must be before the router prefer
 | Preset | Minimum samples per provider | Minimum local saving | Variability allowance |
 | --- | ---: | --- | ---: |
 | `.fastest` (default) | 3 | Any predicted advantage | 0 |
+| `.adaptive` | 3 | Any predicted advantage before applying live factors | 0 |
 | `.balanced` | 3 | 350 ms and 25% | 1 standard deviation |
 | `.latencyFirst` | 3 | 100 ms and 10% | 0.5 standard deviations |
 | `.qualityFirst` | 5 | 750 ms and 40% | 1.5 standard deviations |
+
+The adaptive preset adds deadline, network, device, load and streaming signals and schedules routine paired refresh every ten eligible requests. Adaptive decisions can suppress optional probes under pressure. See <doc:AdaptiveSelection> for the order of preferences and how to choose individual factors.
 
 By default, observations are comparable when input and expected output sizes are within 25% and the provider’s session state matches (fresh or reused). An unspecified output size matches another unspecified size. The router keeps up to 128 timings per provider and uses up to six recent comparable observations for each default prediction. Cloud estimates use timings from the current connection. The device can reuse its local timings across networks.
 
@@ -86,6 +89,8 @@ Quota is checked again after asynchronous tokenization and before cloud dispatch
 The SDK exposes pressure flags rather than an exact remaining balance. The cooldown is per router/workload and does not reserve shared quota against other apps or rate-limit foreground cloud traffic. A prediction cannot guarantee the next provider's actual latency without running both: less frequent cloud probing conserves quota but delays discovery when cloud gets faster.
 
 ## Choose persistence
+
+The optional first-update duration is stored alongside the total duration of a successful measured stream. Earlier records remain usable as total timings. Thermal pressure, Low Power Mode, link quality, occupancy and recent deadline misses stay in memory. Coarse connection type and expensive or constrained flags remain part of the timing profile.
 
 ```swift
 let router = FoundationModelsRouter(workload: "summaries", persistence: .memoryOnly)

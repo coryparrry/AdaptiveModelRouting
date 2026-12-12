@@ -6,6 +6,14 @@ This contract covers router-dispatched inference operations, including secondary
 
 | Boundary | Required behavior | Evidence owner |
 |---|---|---|
+| Cloud allowance | Shared budget and optional sublimit apply across all dispatch paths. Spent slots do not revoke admitted work | CloudBudgetTests, PCCQuotaTests |
+| Validated requests | Complete output must pass the app check. No shadow work or duplicate inference. Rejecting content never implies a transport failure | ValidationRoutingTests, FoundationModelsRouterTests |
+| Preview fidelity | Under stable readiness and successful providers, preview matches actual foreground and calibration calls without consuming cadence | RoutingPreviewTests, FoundationModelsRouterTests |
+| Network admission | A restricted or unknown path blocks cloud preflight, dispatch, recovery, calibration and standalone measurement under the strict rule | CloudNetworkTests, PCCQuotaTests |
+| Adaptive selection | Deadlines, network cost, power, heat and occupancy cannot relax a hard constraint. Preset changes retain the calibration mode and budget | RoutingFactorsTests, AdaptiveConditionsTests |
+| Response length | An estimate cannot shrink the response reserve, change SDK generation settings or reset an allowance. Short and long replies keep separate timing evidence | WorkloadEstimationTests, PCCQuotaTests, FoundationModelsRouterTests |
+| Deadline recovery | Only an eligible, dispatched first attempt can supply a timeout. A comparable foreground success clears old misses across presets. Stale evidence releases calibration | DeadlineRecoveryTests, AdaptiveRefreshTests |
+| Stream timing | Compare completed streams only, subtract any completion delay from the first-update saving, and preserve higher priorities | StreamTimingTests, PCCQuotaTests |
 | Default selection | After sufficient comparable observations, select the lowest weighted predicted latency; optional cloud-favoring settings require explicit selection | PresetsAndDiagnosticsTests, CostSafetyLifecycleTests |
 | Hard privacy | Local-only requests never dispatch cloud, including preflight, calibration, errors and streaming | Core dispatch matrices, Apple adapter matrix |
 | Required cloud | Cloud-required requests never dispatch local or local tokenization | Core dispatch matrices, Apple adapter matrix |
@@ -22,6 +30,15 @@ This contract covers router-dispatched inference operations, including secondary
 | Failure policy | Recoverable provider failures classify once; refusal/invalid/unknown failures do not start fallback; cancellation bypasses classification | Dispatch matrices, RoutingPolicyTests, FoundationModelsRouterTests |
 | Preview calls | Route previews and profile inspection perform no inference | CostSafetyLifecycleTests |
 | Consumer API | Owned custom streams and Apple text/typed/streaming APIs compile through one product/import | Tests/SingleImportConsumer, compiled examples |
+| Stored operations | Fully labelled 0.3.0 calls retain hard policy, capacity, callback accounting and the owner's cloud allowance | SourceCompatibilityTests, FoundationModelsRouterTests, Tests/SingleImportConsumer |
+
+## Additional checks for app controls
+
+The validation matrix checks 432 combinations of policy, local readiness, capacity, quota, budget and answer validity. The preview matrix checks 720 combinations against actual provider sequences. Separate tests cover shared allowance contention, expired evidence, persisted verdicts, schema changes and repeated previews. These synthetic checks say nothing about the quality of a particular real model.
+
+The adaptive tests add 216 dispatch scenarios across six connection kinds, four cost and constraint combinations, three policies and three core formats. The Apple fixtures cover all four response formats and network loss while tokenization is suspended. Other tests check 384 hit-count combinations against a strict deadline, 900 combinations of timeout comparability and 512 first-update trade-offs. A real timer test returns while the provider ignores cancellation and verifies that its late answer cannot clear the miss.
+
+The response-length tests restore estimates below, at and above the generation cap. They check local admission one token short, at an exact fit and with one token to spare. Negative saved counts must produce a decoding error. All four Apple formats use the same allowance and full generation cap across different estimates. A separate replay rotates six pairs of rounded historical timings through one profile with illustrative short and long estimates. It verifies matching after reload. These are training examples, so the replay cannot establish future accuracy.
 
 ## Enumerated cases
 
@@ -45,7 +62,9 @@ python3 scripts/test_cost_mutations.py
 
 The runner creates a fresh isolated copy of current uncommitted source/test inputs. It runs a baseline, applies one deliberately broken guard at a time, executes its relevant tests, restores exact source bytes, and finishes with a restored baseline. Each step records a log and checkpoint. A compile error or timeout is not counted as a detected behavioral fault. Survival or invalid execution fails the campaign.
 
-Mutations cover restored cloud bias, privacy/cloud-required escape, readiness/capacity escape, duplicate generation, quota-pressure eligibility, persisted failed-use cooldowns, final foreground/secondary quota checks, promoted foreground recovery, age-weighted adaptation, stable timestamp ties, ignored single-provider opt-out, premature/late probe cadence, worker/stream ownership release, parent cancellation, partial-output fallback and stale profile training. Results are specific to the recorded source snapshot and selected mutations; they are not an exhaustive mutation score for all code.
+Adaptive faults include inspecting PCC on a prohibited path, dispatching over expensive Wi-Fi, enabling pairing after a preset switch, ignoring a busy cloud lane, probing under pressure, rewarding a longer wait and incorrectly blaming a provider before dispatch. The checks also cover longer time budgets, stale timing evidence, learning misses without opting in and retaining a timeout after recovery.
+
+Mutations cover uncharged calls, revoking an admitted probe, publishing rejected answers, premature cloud promotion, preview cadence changes, restored cloud bias, privacy/cloud-required escape, readiness/capacity escape, duplicate generation, quota-pressure eligibility, persisted failed-use cooldowns, final foreground/secondary quota checks, promoted foreground recovery, age-weighted adaptation, stable timestamp ties, ignored single-provider opt-out, premature/late probe cadence, worker/stream ownership release, parent cancellation, partial-output fallback and stale profile training. Results are specific to the recorded source snapshot and selected mutations; they are not an exhaustive mutation score for all code.
 
 ## Accuracy and efficiency checks
 
@@ -68,7 +87,7 @@ Inspect production-source line coverage separately from documentation-comment co
 
 Automatic paired calibration is additional model work. Initially both providers run; later an alternative provider is sampled when due or stale. Provider instrumentation must include these calls, not only the foreground result's attempts. `lastCalibrationAttempt` is the latest secondary outcome, not a complete billing ledger.
 
-Retain one owner per workload/cache directory. Cancel owned calibration when leaving a workload or replacing its owner. Router-level secondary bounds do not rate-limit the application's foreground requests or independent routers. Memory-only owners and explicit cache removal can repeat cold-start spending. Timing identity/OS invalidation retains a restored cloud-use cooldown. No numeric remaining PCC balance or cross-app reservation is inferred from the SDK pressure flags.
+Retain one owner per workload/cache directory. Cancel owned calibration when leaving a workload or replacing its owner. A shared `RoutingCloudBudget` can cap cloud dispatches across participating routers in one process. Without one, router-level secondary bounds do not limit foreground dispatches or other owners. Memory-only owners and explicit cache removal can repeat cold-start spending. Timing identity/OS invalidation retains a restored cloud-use cooldown. No numeric remaining PCC balance or cross-app reservation is inferred from the SDK pressure flags.
 
 Custom streaming providers should use `streamOwned` and `RoutingProviderStream`, awaiting actual SDK/transport work inside the producer. The legacy bare-stream API cannot inspect or join an app's detached task. It relies on the provider's cancellation implementation. SDK-internal retries and server work after transport cancellation remain provider-controlled even when the router dispatches only once.
 

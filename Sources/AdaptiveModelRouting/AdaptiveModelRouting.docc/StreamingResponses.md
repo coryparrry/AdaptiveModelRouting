@@ -22,9 +22,15 @@ try await task.value
 
 Keep the handle in the view model if the user can stop generation. Call `task.cancel()` from the Cancel action or when the view disappears.
 
+## Prefer an earlier first update
+
+Choose `.adaptive` or enable `factors: [.firstUpdate]`. The router learns the time to the first provider snapshot separately from total completion time. Check `attempt.firstUpdateSeconds` for one operation and `result.decision.assessment` for the medians used to choose a provider. A failed stream can report a first-update duration, but only successful completions train the profile. See <doc:AdaptiveSelection> for the trade-off and <doc:PreviewingRequests> to inspect a stream before it starts.
+
 ## Recovery boundaries
 
 A recoverable failure before the first published snapshot may use the other permitted provider. After the first snapshot is published, errors propagate and visible output is never silently restarted with another model. The failed provider can still receive health backoff.
+
+If a paired stream is already running, recovery can reuse its final snapshot. With first-update measurement enabled, the foreground attempt reports the wait from promotion until that snapshot is published. The profile and `lastCalibrationAttempt` keep the provider’s own time to its first snapshot, including work that happened before recovery. The router trains on that call once.
 
 An empty cloud stream is unavailable and may recover locally under `.automatic`. An empty local stream produces ``RoutingRequestError/emptyStream``. Under `.automatic`, the default error classifier allows the router to recover using an eligible cloud provider, which can spend cloud quota. Under `.localOnly`, the error reaches the caller and the request stays on device.
 
