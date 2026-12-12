@@ -142,14 +142,48 @@ final class WorkloadEstimationTests: XCTestCase {
         XCTAssertNil(result)
     }
 
-    /// Restored estimates must never shrink the configured reserve or the generation cap.
+    /// Decoding must apply the same cap as construction and keep both session states intact.
+    func testDecodedWorkloadProperty() throws {
+        for estimate: Int? in [nil, 0, 16, 257, Int.max] {
+            for limit: Int? in [nil, 0, 16, 256, Int.max] {
+                var fields: [String: Any] = ["localSession": "reused", "cloudSession": "fresh"]
+                fields["expectedOutputTokens"] = estimate
+                fields["maximumResponseTokens"] = limit
+                let data = try JSONSerialization.data(withJSONObject: fields)
+                let work = try JSONDecoder().decode(RoutingWorkload.self, from: data)
+                XCTAssertEqual(work.expectedOutputTokens, estimate.map { min($0, limit ?? Int.max) })
+                XCTAssertEqual(work, RoutingWorkload(expectedOutputTokens: estimate, maximumResponseTokens: limit,
+                    localSession: .reused, cloudSession: .fresh))
+            }
+        }
+    }
+
+    /// Corrupt saved token counts must be recoverable errors, even when the other count is valid.
+    func testNegativeTokenCountsProperty() throws {
+        for field in ["expectedOutputTokens", "maximumResponseTokens"] {
+            for value in [Int.min, -256, -1] {
+                var fields: [String: Any] = ["localSession": "fresh", "cloudSession": "reused",
+                    "expectedOutputTokens": 16, "maximumResponseTokens": 64]
+                fields[field] = value
+                let data = try JSONSerialization.data(withJSONObject: fields)
+                XCTAssertThrowsError(try JSONDecoder().decode(RoutingWorkload.self, from: data)) { error in
+                    guard case DecodingError.dataCorrupted(let context) = error else {
+                        return XCTFail("Unexpected error \(error)")
+                    }
+                    XCTAssertEqual(context.codingPath.last?.stringValue, field)
+                }
+            }
+        }
+    }
+
+    /// Restored estimates must respect the configured reserve and the generation cap.
     @MainActor
     func testRestoredOutputLimitProperty() async throws {
         for reserve in [1, 400, 1_024] {
             let router = AdaptiveRouter(monitorConnection: false,
                 configuration: .init(localResponseReserve: reserve), persistence: .memoryOnly)
             for limit in [64, 512, 1_024] {
-                for estimate in [1, limit / 2, limit] {
+                for estimate in [1, limit / 2, limit, limit + 1] {
                     let data = try JSONSerialization.data(withJSONObject: [
                         "localSession": "fresh", "cloudSession": "fresh",
                         "expectedOutputTokens": estimate, "maximumResponseTokens": limit

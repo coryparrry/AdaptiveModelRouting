@@ -79,6 +79,7 @@ public nonisolated struct PerformanceProfile: Codable, Sendable {
     }
 
     /// Explains request constraints, availability, health, calibration and predicted-latency decisions.
+    /// Standalone predictions use the supplied connection as observed. Live routers also check the native path.
     public func decision(
         inputTokens: Int, localCapacity: Int, connection: Connection, now: Date,
         configuration: RoutingConfiguration = .fastest, policy: RoutingPolicy = .automatic,
@@ -88,7 +89,7 @@ public nonisolated struct PerformanceProfile: Codable, Sendable {
         executionDecision(inputTokens: inputTokens, localCapacity: localCapacity, connection: connection, now: now,
             configuration: configuration, policy: policy, workload: workload, availability: availability,
             lastCloudUse: lastCloudUse, lastLocalLearning: nil, conditions: conditions, deadline: deadline,
-            responseMode: responseMode)
+            pathReady: true, responseMode: responseMode)
     }
 
     /// Includes owner-managed local learning permission without changing the standalone prediction contract.
@@ -96,7 +97,7 @@ public nonisolated struct PerformanceProfile: Codable, Sendable {
         configuration: RoutingConfiguration, policy: RoutingPolicy, workload: RoutingWorkload,
         availability: RoutingAvailability, lastCloudUse: Date?, lastLocalLearning: Date?,
         validationRule: ValidationRule? = nil, conditions: RoutingConditions = .init(),
-        deadline: RoutingDeadline? = nil, pathReady: Bool = true, responseMode: RoutingResponseMode = .complete
+        deadline: RoutingDeadline? = nil, pathReady: Bool, responseMode: RoutingResponseMode = .complete
     ) -> RoutingDecision {
         let availability = availability.restricted(to: policy, conserveQuota: configuration.conserveCloudQuota)
         if policy != .localOnly, !configuration.cloudNetwork.permits(connection, pathReady: pathReady) {
@@ -221,10 +222,11 @@ public nonisolated struct PerformanceProfile: Codable, Sendable {
     /// Returns nil for ineligible requests, true for missing/stale evidence and false for cadence-only probes.
     func needsCalibration(inputTokens: Int, localCapacity: Int, connection: Connection, now: Date,
         configuration: RoutingConfiguration, policy: RoutingPolicy, workload: RoutingWorkload,
-        availability: RoutingAvailability, decision: RoutingDecision
+        availability: RoutingAvailability, decision: RoutingDecision, pathReady: Bool
     ) -> Bool? {
         guard case .paired = configuration.calibration, policy == .automatic,
-              decision.assessment?.defersCalibration != true, configuration.cloudNetwork.permits(connection),
+              decision.assessment?.defersCalibration != true,
+              configuration.cloudNetwork.permits(connection, pathReady: pathReady),
               inputTokens > 0, availability.onDevice, availability.cloud,
               connection.kind != .offline,
               (decision.route == .cloud || availability.permitsCloudCalibration),

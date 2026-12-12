@@ -38,6 +38,23 @@ public nonisolated struct RoutingWorkload: Codable, Equatable, Sendable {
         self.cloudSession = cloudSession
     }
 
+    /// Restores the same capped estimate as a new workload and rejects negative token counts.
+    public init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        func tokenCount(_ key: CodingKeys) throws -> Int? {
+            let count = try fields.decodeIfPresent(Int.self, forKey: key)
+            if let count, count < 0 {
+                throw DecodingError.dataCorruptedError(forKey: key, in: fields,
+                    debugDescription: "Token counts must be nonnegative.")
+            }
+            return count
+        }
+        try self.init(expectedOutputTokens: tokenCount(.expectedOutputTokens),
+            maximumResponseTokens: tokenCount(.maximumResponseTokens),
+            localSession: fields.decode(SessionState.self, forKey: .localSession),
+            cloudSession: fields.decode(SessionState.self, forKey: .cloudSession))
+    }
+
     /// A likely response length never reduces the space needed for the full answer.
     func responseReserve(minimum: Int) -> Int {
         max(minimum, expectedOutputTokens ?? 0, maximumResponseTokens ?? 0)

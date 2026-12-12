@@ -13,6 +13,30 @@ final class CloudNetworkTests: XCTestCase {
             persistence: .memoryOnly, cloudBudget: .init(maximumCalls: 5, maximumCalibrationCalls: 2))
     }
 
+    /// An otherwise available provider still needs a ready path before a restricted probe can run.
+    func testCalibrationReadinessProperty() {
+        let profile = PerformanceProfile()
+        let now = Date(timeIntervalSinceReferenceDate: 10)
+        for kind in kinds {
+            let connection = PerformanceProfile.Connection(kind: kind)
+            for rule in [RoutingCloudNetwork.any, .unrestrictedWiFiOrWired] {
+                let configuration = RoutingConfiguration(cloudNetwork: rule)
+                for ready in [false, true] {
+                    let allowed = rule == .any || (ready && (kind == .wifi || kind == .wired))
+                    let decision = profile.executionDecision(inputTokens: 100, localCapacity: 500,
+                        connection: connection, now: now, configuration: configuration, policy: .automatic,
+                        workload: .init(), availability: .init(), lastCloudUse: nil, lastLocalLearning: nil,
+                        pathReady: ready)
+                    let probe = profile.needsCalibration(inputTokens: 100, localCapacity: 500,
+                        connection: connection, now: now, configuration: configuration, policy: .automatic,
+                        workload: .init(), availability: .init(), decision: decision, pathReady: ready)
+                    XCTAssertEqual(decision.reason == .cloudNetworkRestricted, !allowed)
+                    XCTAssertEqual(probe, allowed && kind != .offline ? true : nil, "\(kind), \(rule), ready \(ready)")
+                }
+            }
+        }
+    }
+
     /// Check call counts independently of decisions for all coarse paths, flags, policies and request formats.
     func testNetworkDispatchProperty() async throws {
         var cases = 0

@@ -252,7 +252,7 @@ public final class AdaptiveRouter {
         if requestError == nil, validationRule == nil, other != .cloud || cloudBudget?.permitsCalibration != false {
             let required = profile.needsCalibration(inputTokens: inputTokens, localCapacity: localCapacity,
                 connection: connection, now: now, configuration: configuration, policy: policy,
-                workload: workload, availability: ready, decision: decision)
+                workload: workload, availability: ready, decision: decision, pathReady: pathReady)
             if calibration.shouldProbe(required: required, configuration: configuration.calibration,
                 route: other, cloudInterval: configuration.cloudRetryInterval, now: now, previewOnly: previewOnly) {
                 probe = other

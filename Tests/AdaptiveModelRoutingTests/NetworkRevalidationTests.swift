@@ -65,7 +65,7 @@ final class NetworkRevalidationTests: XCTestCase {
                 XCTAssertEqual(decision.route, .onDevice, "Only qualified cloud evidence may change foreground.")
                 let required = profile.needsCalibration(inputTokens: 100, localCapacity: 8_192,
                     connection: wifi, now: now, configuration: .fastest, policy: .automatic,
-                    workload: .init(), availability: .init(), decision: decision)
+                    workload: .init(), availability: .init(), decision: decision, pathReady: true)
                 if schedule.shouldProbe(required: required, configuration: .paired(), route: .cloud,
                     cloudInterval: 600, now: now) {
                     probes.append(second)

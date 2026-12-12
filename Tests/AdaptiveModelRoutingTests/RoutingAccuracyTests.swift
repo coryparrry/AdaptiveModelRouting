@@ -53,7 +53,7 @@ final class RoutingAccuracyTests: XCTestCase {
             let other: InferenceRoute = decision.route == .cloud ? .onDevice : .cloud
             let required = profile.needsCalibration(inputTokens: 100, localCapacity: 8_192,
                 connection: connection, now: now, configuration: config, policy: .automatic,
-                workload: .init(), availability: ready, decision: decision)
+                workload: .init(), availability: ready, decision: decision, pathReady: true)
             var operations = [decision.route]
             if schedule.shouldProbe(required: required, configuration: config.calibration, route: other,
                 cloudInterval: config.cloudRetryInterval, now: now) {

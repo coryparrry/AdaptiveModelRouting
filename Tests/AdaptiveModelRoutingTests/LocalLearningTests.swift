@@ -212,7 +212,7 @@ final class LocalLearningTests: XCTestCase {
             profile.record(model: .cloud, tokens: 100, seconds: cloudSeconds, connection: wifi, now: now)
             let decision = profile.executionDecision(inputTokens: 100, localCapacity: 8_192,
                 connection: wifi, now: now, configuration: .fastest, policy: .automatic, workload: .init(),
-                availability: .init(), lastCloudUse: now, lastLocalLearning: .distantPast)
+                availability: .init(), lastCloudUse: now, lastLocalLearning: .distantPast, pathReady: true)
             XCTAssertEqual(decision.route, cloudSeconds > 0.3 ? .onDevice : .cloud)
         }
     }

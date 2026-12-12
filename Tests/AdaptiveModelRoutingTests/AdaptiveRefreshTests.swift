@@ -31,7 +31,7 @@ final class AdaptiveRefreshTests: XCTestCase {
                     XCTAssertNotNil(decision.localEstimate)
                     let required = profile.needsCalibration(inputTokens: 100, localCapacity: 500, connection: wifi,
                         now: now, configuration: settings, policy: .automatic, workload: .init(), availability: .init(),
-                        decision: decision)
+                        decision: decision, pathReady: true)
                     XCTAssertEqual(required, elapsed < age ? nil : true)
                     XCTAssertEqual(decision.reason == .deadlineFit, elapsed < age)
                 }
@@ -68,7 +68,7 @@ final class AdaptiveRefreshTests: XCTestCase {
             XCTAssertEqual(decision.route, known)
             XCTAssertEqual(profile.needsCalibration(inputTokens: 100, localCapacity: 500, connection: wifi,
                 now: now, configuration: config, policy: .automatic, workload: .init(), availability: .init(),
-                decision: decision), true)
+                decision: decision, pathReady: true), true)
         }
     }
 }

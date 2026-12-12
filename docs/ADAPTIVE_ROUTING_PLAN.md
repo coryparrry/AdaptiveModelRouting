@@ -174,3 +174,11 @@ At `de17874`, `python3 scripts/validate.py --artifacts .build/pr-checks` passed 
 The pull request tracks the hosted checks and final isolated fault results. An earlier campaign ran out of disk space in the isolated build after 42 detections. The checked-out sources were unchanged. Only completed campaigns with a passing restored baseline count toward qualification.
 
 The change remains unreleased. Before publication, review migration notes for exhaustive switches, run versioned staging on the release commit and qualify live Apple providers on supported, signed devices with explicit opt-in.
+
+### Feedback on PR #13
+
+Check that restored workloads respect the same generation cap as new requests. Invalid negative counts should throw a decoding error without triggering a precondition. Check calibration against actual path readiness independently of the router's existing availability and dispatch checks. Keep the default network rule and standalone predictions compatible.
+
+Cover these cases in the workload and network properties and the isolated fault campaign. Strengthen the shared allowance race with a permitted fallback control and check the number of provider calls in preview and pressure tests. Clarify streaming configuration, main actor use, comparable validation history and the publication checklist. Re-run package, demo, integration and documentation checks, then review the complete follow-up diff.
+
+Four properties reported 52 failures before the fixes. Restoring an estimate one token over its cap could reject an exact fit locally. Negative counts decoded silently. The calibration helper allowed an unready Wi-Fi or Ethernet path when tested independently with both providers available. The router's existing dispatch checks still applied. Decoding now validates counts and uses the normal initializer, and selection and calibration require explicit readiness. All four properties passed after the changes.

@@ -34,7 +34,7 @@ public nonisolated enum RoutingCloudNetwork: Sendable {
     case unrestrictedWiFiOrWired
 
     /// Missing path information cannot satisfy a restrictive network policy.
-    func permits(_ connection: PerformanceProfile.Connection, pathReady: Bool = true) -> Bool {
+    func permits(_ connection: PerformanceProfile.Connection, pathReady: Bool) -> Bool {
         self == .any || (pathReady && (connection.kind == .wifi || connection.kind == .wired)
             && !connection.expensive && !connection.constrained)
     }
