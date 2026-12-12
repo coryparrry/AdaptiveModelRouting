@@ -43,6 +43,11 @@ final class DemoModelTests: XCTestCase {
             model.preset = .adaptive
             model.policy = .automatic
             model.simulatedConnection = connection
+            model.previewRoute()
+            await model.waitUntilFinished()
+            XCTAssertEqual(model.routePreview?.first, "On device")
+            XCTAssertEqual(model.routePreview?.fallback, "Cloud")
+            XCTAssertNil(model.routePreview?.calibration)
             model.start()
             await model.waitUntilFinished()
             XCTAssertEqual(model.attempts.map(\.route), ["On device"])
@@ -69,9 +74,129 @@ final class DemoModelTests: XCTestCase {
         model.policy = .cloud
         model.start()
         await model.waitUntilFinished()
-        XCTAssertEqual(model.status, "Completed in cloud")
+        XCTAssertEqual(model.status, "Completed with PCC")
         XCTAssertTrue(model.output.contains("Simulated cloud reply"))
+        XCTAssertEqual(model.attempts.map(\.route), ["PCC"])
+    }
+
+    /// Both modes use fixtures. Repeated previews must leave first-run selection and probe cadence intact.
+    func testPreviewMatchesFreshStreamForEachModeAndPolicy() async throws {
+        for mode in DemoMode.allCases {
+            for policy in DemoPolicy.allCases {
+                let (model, root) = model()
+                defer { model.cancel(); try? FileManager.default.removeItem(at: root) }
+                model.mode = mode
+                model.policy = policy
+                let cloud = mode == .apple ? "PCC" : "Cloud"
+                XCTAssertEqual(DemoPolicy.cloud.label(in: mode), "\(cloud) required")
+                var plans: [DemoRoutePreview] = []
+                for _ in 0..<2 {
+                    model.previewRoute()
+                    XCTAssertTrue(model.isPreviewing)
+                    XCTAssertFalse(model.canStart)
+                    await model.waitUntilFinished()
+                    XCTAssertNil(model.previewError)
+                    plans.append(try XCTUnwrap(model.routePreview))
+                    XCTAssertTrue(model.attempts.isEmpty)
+                    XCTAssertEqual(model.sampleCount, 0)
+                    XCTAssertFalse(model.activeRouter.isCalibrating)
+                    XCTAssertFalse(FileManager.default.fileExists(atPath: root.path))
+                }
+                let plan = plans[0]
+                XCTAssertEqual(plan, plans[1])
+                XCTAssertEqual(plan.first, policy == .local ? "On device" : cloud)
+                XCTAssertEqual(plan.fallback, policy == .automatic ? "On device" : nil)
+                XCTAssertEqual(plan.calibration, plan.fallback)
+                XCTAssertEqual(plan.context == nil, policy == .cloud)
+                model.start()
+                XCTAssertNil(model.routePreview)
+                await model.waitUntilFinished()
+                XCTAssertEqual(model.attempts.first?.route, plan.first)
+                XCTAssertEqual(model.selectionReason, plan.reason)
+            }
+        }
+    }
+
+    /// Oversized local-only plans cannot dispatch. A path hint alone does not veto required cloud work.
+    func testPreviewSeparatesCapacityFromOfflinePreference() async throws {
+        let (model, root) = model()
+        defer { try? FileManager.default.removeItem(at: root) }
+        model.prompt = String(repeating: "🪴", count: 8_193)
+        model.simulatedConnection = .offline
+        model.previewRoute()
+        await model.waitUntilFinished()
+        let plan = try XCTUnwrap(model.routePreview)
+        XCTAssertNil(plan.first)
+        XCTAssertNil(plan.fallback)
+        XCTAssertNil(plan.calibration)
+        XCTAssertEqual(plan.reason, "Split the input into smaller parts")
+        model.start()
+        await model.waitUntilFinished()
+        XCTAssertEqual(model.status, plan.reason)
+        XCTAssertTrue(model.attempts.isEmpty)
+
+        model.policy = .cloud
+        model.previewRoute()
+        await model.waitUntilFinished()
+        XCTAssertEqual(model.routePreview?.first, "Cloud")
+        XCTAssertNil(model.routePreview?.fallback)
+        XCTAssertNil(model.routePreview?.calibration)
+        model.start()
+        await model.waitUntilFinished()
         XCTAssertEqual(model.attempts.map(\.route), ["Cloud"])
+    }
+
+    /// All changes that can affect the next request retire both pending and displayed previews.
+    func testEditsAndCancellationInvalidateThePreview() async throws {
+        let edits: [(DemoModel) -> Void] = [
+            { $0.prompt += " More." }, { $0.policy = .cloud }, { $0.deadlineSeconds = 1 },
+            { $0.mode = .apple }, { $0.preset = .adaptive }, { $0.simulatedConnection = .offline },
+            { $0.fault = .beforeOutput }, { $0.resetProfile() }, { $0.setPersistence(true) }, { $0.cancel() }
+        ]
+        for edit in edits {
+            for pending in [true, false] {
+                let (model, root) = model()
+                defer { try? FileManager.default.removeItem(at: root) }
+                model.previewRoute()
+                if !pending {
+                    await model.waitUntilFinished()
+                    XCTAssertNotNil(model.routePreview)
+                }
+                edit(model)
+                XCTAssertFalse(model.isPreviewing)
+                XCTAssertNil(model.routePreview)
+                model.policy = .local
+                model.previewRoute()
+                await model.waitUntilFinished()
+                XCTAssertEqual(model.routePreview?.first, "On device")
+                XCTAssertNil(model.previewError)
+                XCTAssertFalse(model.canCancel)
+            }
+        }
+        let (empty, _) = model()
+        empty.prompt = " \n "
+        empty.previewRoute()
+        XCTAssertFalse(empty.isPreviewing)
+        XCTAssertFalse(empty.canStart)
+    }
+
+    /// Planning the next request must not cancel a running probe or erase the previous result.
+    func testPreviewPreservesPreviousAnswerAndActiveCalibration() async {
+        let (model, root) = model()
+        defer { try? FileManager.default.removeItem(at: root) }
+        await finishForegroundWithRunningProbe(model)
+        let output = model.output, reason = model.selectionReason
+        let samples = model.sampleCount, attempts = model.attempts.map(\.id)
+        model.previewRoute()
+        await model.waitUntilFinished()
+        XCTAssertNotNil(model.routePreview)
+        XCTAssertEqual(model.output, output)
+        XCTAssertEqual(model.selectionReason, reason)
+        XCTAssertEqual(model.sampleCount, samples)
+        XCTAssertEqual(model.attempts.map(\.id), attempts)
+        XCTAssertTrue(model.activeRouter.isCalibrating)
+        model.cancel()
+        await model.activeRouter.waitForCalibration()
     }
 
     /// The sample displays fallback only when the cloud failed before producing output.
@@ -80,6 +205,10 @@ final class DemoModelTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         model.policy = .automatic
         model.fault = .beforeOutput
+        model.previewRoute()
+        await model.waitUntilFinished()
+        XCTAssertEqual(model.routePreview?.first, "Cloud")
+        XCTAssertEqual(model.routePreview?.fallback, "On device")
         model.start()
         await model.waitUntilFinished()
         XCTAssertEqual(model.status, "Completed on device")
@@ -241,9 +370,16 @@ final class DemoModelTests: XCTestCase {
         XCTAssertEqual(model.activeRouter.profile.samples.count, 1)
         XCTAssertEqual(model.sampleCount, 1)
         model.policy = .cloud
+        model.previewRoute()
+        await model.waitUntilFinished()
+        let plan = try XCTUnwrap(model.routePreview)
+        XCTAssertNil(plan.first)
+        XCTAssertNil(plan.fallback)
+        XCTAssertNil(plan.calibration)
+        XCTAssertEqual(plan.reason, "No permitted model is available")
         model.start()
         await model.waitUntilFinished()
-        XCTAssertEqual(model.status, "No permitted model is available")
+        XCTAssertEqual(model.status, plan.reason)
         XCTAssertTrue(model.attempts.isEmpty)
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.path))
     }

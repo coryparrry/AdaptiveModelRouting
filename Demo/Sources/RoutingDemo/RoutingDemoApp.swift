@@ -25,7 +25,7 @@ struct RoutingDemoView: View {
             VStack(alignment: .leading, spacing: 20) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Adaptive Model Routing").font(.largeTitle.bold())
-                    Text("One import. Local and cloud models. Clear routing decisions.").foregroundStyle(.secondary)
+                    Text("Compare on-device inference with Apple Private Cloud Compute (PCC).").foregroundStyle(.secondary)
                 }
                 request
                 response
@@ -49,15 +49,13 @@ struct RoutingDemoView: View {
                     .pickerStyle(.segmented)
                     .accessibilityIdentifier("provider-mode")
                     Picker("Policy", selection: $model.policy) {
-                        ForEach(DemoPolicy.allCases) { Text($0.rawValue).tag($0) }
+                        ForEach(DemoPolicy.allCases) { Text($0.label(in: model.mode)).tag($0) }
                     }
                     .frame(width: 240)
                     .accessibilityIdentifier("routing-policy")
                 }
                 .disabled(model.isRunning)
-                Text(model.mode == .simulated
-                    ? "Simulated providers: no model requests are made."
-                    : "Apple model availability depends on your device and app signing. Cloud use requires approved PCC access.")
+                Text(providerNotice)
                     .font(.callout).foregroundStyle(.secondary)
                 TextEditor(text: $model.prompt)
                     .frame(height: 105)
@@ -70,19 +68,42 @@ struct RoutingDemoView: View {
                     Button("Run") { model.start() }
                         .buttonStyle(.borderedProminent)
                         .keyboardShortcut(.return, modifiers: .command)
-                        .disabled(model.isRunning || model.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .disabled(!model.canStart)
                         .accessibilityIdentifier("run")
+                    Button("Preview") { model.previewRoute() }
+                        .keyboardShortcut(.return, modifiers: [.command, .shift])
+                        .disabled(!model.canStart)
+                        .accessibilityIdentifier("preview")
                     Button("Cancel") { model.cancel() }
                         .keyboardShortcut(.cancelAction)
                         .disabled(!model.canCancel)
                         .accessibilityIdentifier("cancel")
-                    if model.isRunning { ProgressView().controlSize(.small).accessibilityLabel("Generating") }
+                    if model.isRunning || model.isPreviewing {
+                        ProgressView().controlSize(.small)
+                            .accessibilityLabel(model.isPreviewing ? "Checking route" : "Generating")
+                    }
                     Spacer()
-                    Text(model.status).font(.callout).foregroundStyle(.secondary).accessibilityIdentifier("request-status")
+                    Text(model.isPreviewing ? "Checking route…" : model.status)
+                        .font(.callout).foregroundStyle(.secondary).accessibilityIdentifier("request-status")
+                }
+                if let preview = model.routePreview {
+                    RoutePreviewView(preview: preview)
+                } else if let error = model.previewError {
+                    Label("Preview failed. " + error, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.orange).accessibilityIdentifier("preview-error")
                 }
             }
             .padding(8)
         } label: { Text("Request").font(.headline) }
+    }
+
+    private var providerNotice: String {
+        guard model.mode == .apple else { return "Simulated providers make no model requests." }
+        switch model.policy {
+        case .local: return "This prompt stays on your device. Apple Intelligence must be ready."
+        case .automatic: return "Automatic may send the same prompt to both the on-device model and PCC. PCC requires approved access."
+        case .cloud: return "This prompt will use PCC only. The app needs approved PCC access and signing."
+        }
     }
 
     private var response: some View {
@@ -100,6 +121,15 @@ struct RoutingDemoView: View {
             }
             .padding(8)
         } label: { Text("Response").font(.headline) }
+    }
+
+    private var simulationHint: String {
+        if model.simulatedConnection == .offline {
+            return "Offline favours the device in Automatic. The cloud fixture can still answer without a network."
+        }
+        return model.preset == .adaptive
+            ? "Choose Automatic and try a personal hotspot to see the device take priority."
+            : "Choose Automatic to try fallback. Reset calibration to clear previous failure backoff."
     }
 
     private var advancedControls: some View {
@@ -124,9 +154,7 @@ struct RoutingDemoView: View {
                 }
                 .disabled(model.isRunning || model.policy == .local)
                 .accessibilityIdentifier("simulated-fault")
-                Text(model.preset == .adaptive
-                    ? "Choose Automatic and try a personal hotspot to see the device take priority."
-                    : "Choose Automatic to try fallback. Reset calibration to clear previous failure backoff.")
+                Text(simulationHint)
                     .font(.caption).foregroundStyle(.secondary)
             }
             Divider()
@@ -154,5 +182,49 @@ struct RoutingDemoView: View {
                 }
             }
         }
+    }
+}
+
+/// Shows each role separately when optional calibration may double as recovery.
+private struct RoutePreviewView: View {
+    let preview: DemoRoutePreview
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Divider()
+            HStack {
+                Text("Route preview").font(.headline)
+                Spacer()
+                Text("The route can change when you run.").foregroundStyle(.secondary)
+            }
+            if let first = preview.first {
+                HStack(alignment: .top) {
+                    role("First choice", first)
+                    role("Possible fallback", preview.fallback)
+                    role("Calibration", preview.calibration)
+                }
+                .padding(.vertical, 4)
+            }
+            Text(preview.reason)
+            if let context = preview.context {
+                Text(context).foregroundStyle(.secondary)
+            }
+            if let fallback = preview.fallback, fallback == preview.calibration {
+                Text("Fallback can reuse the calibration call.").foregroundStyle(.secondary)
+            }
+        }
+        .font(.callout)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("route-preview")
+    }
+
+    /// Pairs each provider with its role, including when two roles share a call.
+    private func role(_ label: String, _ route: String?) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label).foregroundStyle(.secondary)
+            Text(route ?? "None").fontWeight(.medium)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 }

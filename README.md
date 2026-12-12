@@ -1,6 +1,8 @@
 # AdaptiveModelRouting
 
-Choose between an on-device model and a cloud model in Swift. Keep private prompts on device, adapt to deadlines and network conditions, or check an answer before spending a cloud call. Use Apple Foundation Models and Private Cloud Compute (PCC) or bring two Swift closures.
+Route Swift requests between Apple's on-device model and Apple Private Cloud Compute (PCC). Keep private prompts on device, adapt to deadlines and network conditions, or check a local answer before spending a PCC call.
+
+`FoundationModelsRouter` has two destinations. The `.onDevice` route uses `SystemLanguageModel` and `.cloud` uses `PrivateCloudComputeLanguageModel`. For custom providers, supply two Swift closures to `AdaptiveRouter`.
 
 **One import · No third-party dependencies · MIT**
 
@@ -26,7 +28,7 @@ The [example](Demo/Sources/RoutingWalkthrough/main.swift) uses fixed answers to 
 
 The walkthrough also replays five synthetic scenarios through `.fastest` and `.adaptive`. Watch the choice change when the deadline tightens, a stream starts earlier, the connection gets expensive, the device gets hot, or another request occupies the cloud provider.
 
-For the interactive sample, run `swift run --package-path Demo RoutingDemo`. It starts with simulated providers and a local-only policy. With Apple Intelligence ready, `swift run -c release --package-path Demo RoutingLocalCheck` runs two real on-device requests on a synthetic receipt with a zero-call cloud budget. [Demo guide](Demo/README.md)
+For the interactive sample, run `swift run --package-path Demo RoutingDemo`. It starts with simulated providers and a local-only policy. Select **Preview** to inspect the first choice, possible fallback and calibration without generating an answer. With Apple Intelligence ready, `swift run -c release --package-path Demo RoutingLocalCheck` runs two real on-device requests on a synthetic receipt with a zero-call cloud budget. [Demo guide](Demo/README.md)
 
 ## Install
 
@@ -63,7 +65,7 @@ print(summary)
 
 ## Adapt to the current request
 
-On this checkout, use `.adaptive` when either model can answer. The router considers the time left after token counting, recent timeouts, network cost and quality, thermal pressure and other work on the same router. For streams, it also compares the time to the first update with the time to finish.
+On this checkout, use `.adaptive` when either model can answer. The router considers the time left after token counting, recent timeouts, network cost and quality, thermal pressure and other work on the same router. The load signal counts calls in progress on that router. It has no access to Apple’s server utilisation. For streams, it also compares the time to the first update with the time to finish.
 
 ```swift
 let settings = RoutingConfiguration(

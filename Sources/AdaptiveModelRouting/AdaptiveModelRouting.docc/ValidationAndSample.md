@@ -24,9 +24,9 @@ Run `swift run --package-path Demo RoutingWalkthrough` for six deterministic req
 swift run --package-path Demo RoutingDemo
 ```
 
-The macOS sample defaults to simulated providers, local-only routing and memory-only calibration. Choose Automatic, expand Advanced and select Adaptive. Try the simulated personal hotspot to prefer local work. Check the first-update and completion timings on the attempt row. Model-level tests cover simulated path changes, recovery before output, failure after partial output, deadline expiry, cancellation and storage reset.
+The macOS sample defaults to simulated providers, local-only routing and memory-only calibration. Choose Automatic, expand Advanced and select Adaptive. Try the simulated personal hotspot to prefer local work. Select Preview to see the first provider, fallback and calibration without generating a response. Run checks eligibility again. Compare the plan with the attempt row and its first-update and completion timings. Model-level tests cover simulated path changes, recovery before output, failure after partial output, deadline expiry, cancellation and storage reset.
 
-Apple-model mode uses the device’s model and requires a supported configuration. PCC also requires the consuming app’s managed entitlement and signing.
+In Apple models mode, Local only keeps the prompt on device and PCC required uses Apple Private Cloud Compute. Automatic can use both for the same prompt. PCC requires the consuming app’s managed entitlement and signing.
 
 ## Check a local model
 

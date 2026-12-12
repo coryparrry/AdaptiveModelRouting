@@ -25,6 +25,8 @@ let router = FoundationModelsRouter(
 let output = try await router.respond(to: transcript, policy: .localOnly)
 ```
 
+The Apple adapter has two destinations. The `.onDevice` route uses `SystemLanguageModel` and the `.cloud` route uses `PrivateCloudComputeLanguageModel` (PCC).
+
 The adapter uses fresh provider sessions. It counts the local transcript, including instructions, framing and structured-response schemas, and reserves the actual response limit. It checks readiness and known quota exhaustion only for permitted providers. Local-only requests do not construct a PCC model or inspect its readiness or quota.
 
 Apple's `GenerationOptions` can be supplied as `options:` to customize generation. The default maximum response is 512 tokens; an unset limit uses the configured local reserve. Native context, refusal and unknown errors remain visible.

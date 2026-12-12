@@ -20,7 +20,7 @@ This makes two on-device requests for a synthetic receipt, one validated answer 
 
 ## Interactive sample
 
-A native macOS 27 sample with a simple prompt → Run → response flow. Advanced controls expose routing presets, deadlines, simulated cloud faults, diagnostics and profile storage.
+Use the macOS 27 sample to preview a routing decision and compare it with the request that runs.
 
 ```sh
 ./script/build_and_run.sh
@@ -28,11 +28,13 @@ A native macOS 27 sample with a simple prompt → Run → response flow. Advance
 
 Launch with an Xcode 27 SDK selected. The default **Simulated / Local only** mode makes no model requests and stores calibration only in memory. The selected preset defaults to Fastest, matching the package. Choose Automatic and expand Advanced to try a cloud failure before output (local fallback), a failure after partial output (no provider switch), or a stalled request (deadline).
 
-To see a decision change, keep **Simulated**, select **Automatic**, expand **Advanced**, then choose **Adaptive** and **Personal hotspot**. Run a short prompt. The device takes priority and the attempt shows first-update and total time. Try **Low Data Mode** or switch back to **Wi-Fi**. These controls affect only the simulated provider. The Apple adapter observes the Mac’s own path.
+Select **Preview** (⇧⌘Return) to see the first model, possible fallback, optional calibration and local input size when available. Preview checks eligibility without generating an answer, recording a timing or reserving a call. If fallback and calibration show the same model, recovery can reuse that call. **Run** (⌘Return) checks current conditions again.
+
+To see a decision change, keep **Simulated**, select **Automatic**, expand **Advanced**, then choose **Adaptive** and **Personal hotspot**. Preview a short prompt, then run it. The device takes priority and the attempt shows first-update and total time. Try **Low Data Mode** or switch back to **Wi-Fi**. **Offline** tells Automatic to prefer the device when possible. **Cloud required** still tries the cloud fixture, which can answer without a network. These controls affect only the simulated provider. The Apple adapter observes the Mac’s own path.
 
 Windows share the same request. Closing the last window or pressing Cancel stops the request and any background calibration while preserving visible output. Reset selected profile clears calibration and failure backoff. Disk storage is opt-in and saves only routing metadata for the selected demo mode. Each mode remembers its own storage choice across app launches. If you previously used the version with a shared storage toggle, opt in again for each mode you want to save. Existing profiles remain on disk. Provider and policy controls still open in safe Simulated / Local only mode.
 
-The Apple models option uses the real package adapter. It requires supported Apple Intelligence readiness and appropriate app signing; PCC additionally needs the approved managed entitlement. A `swift run` fixture session is not proof of signed native/PCC availability. No native provider calls are made by the sample tests or normal validation command.
+**Apple models** uses the real adapter. **Local only** keeps the prompt on the device. **PCC required** permits only Apple Private Cloud Compute. **Automatic** may send the same prompt to both models, including for calibration. Apple Intelligence must be ready for the local model. PCC requires approved access and signing. Preview can check readiness and count local tokens. The normal tests use fixtures in both modes.
 
 ```sh
 swift test --package-path Demo
@@ -61,6 +63,6 @@ export ROUTING_DEMO_SIGNING_IDENTITY="Apple Development: Your Name (IDENTIFIER)"
 ./script/build_and_run.sh --launch-only
 ```
 
-Select **Apple models** and **Cloud required** when you are ready to make a live PCC request.
+Select **Apple models** and **PCC required** when you are ready to make a live PCC request.
 
 For content-free native call diagnostics, use `./script/build_and_run.sh --telemetry`. The `AdaptiveModelRouting` / `NativeInference` unified debug log records invocation IDs, route, format, completion and duration, without prompts or answers.

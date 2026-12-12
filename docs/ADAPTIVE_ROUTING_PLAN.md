@@ -39,7 +39,7 @@ Exercise cross-router contention and call counts, policy and quota combinations,
 
 ### Remaining release work
 
-The current changes are local. Before publication, review the new enum cases and release notes, run the normal staging workflow on the release commit, and qualify signed PCC and physical iPhone behavior independently. The offline results do not measure accuracy, savings or latency for another app's workload.
+Before publication, review the new enum cases and release notes, run the normal staging workflow on the release commit, and qualify signed PCC and physical iPhone behavior independently. The offline results do not measure accuracy, savings or latency for another app's workload.
 
 ## Context-aware routing follow-up
 
@@ -142,4 +142,18 @@ The summary, logs, replay and benchmark sources are under `.build/factors-verifi
 
 ### Remaining work
 
-The code is local and unreleased. Before publishing, check migration notes, run release staging, and qualify signed PCC and physical iPhone behavior with explicit opt-in. Test network changes on the target devices. The offline replays and single-Mac checks do not establish production speed, savings or answer quality.
+Before publishing, check migration notes, run release staging, and qualify signed PCC and physical iPhone behavior with explicit opt-in. Test network changes on the target devices. The offline replays and single-Mac checks do not establish production speed, savings or answer quality.
+
+## Apple routing preview and pull request
+
+Show the two built-in destinations before generation. The macOS demo previews the same streaming request it runs, including the first provider, possible recovery, optional calibration and local capacity. In Apple mode the cloud route means Apple Private Cloud Compute (PCC). Keep the initial simulated, local-only setup.
+
+The change covers `Demo/Sources`, fixture tests in `Demo/Tests`, the two READMEs and package guides. A preview must leave answers and timing history intact, guard against cancelled work returning after edits, and explain that conditions can change before Run. Automatic routing can use both providers. An observed busy provider describes work on the current router.
+
+Verify with simulated policy, cancellation, capacity and recovery cases, a native layout check, package validation and a versioned consumer build. Review all changes since `main` independently, address findings, open a ready-for-review pull request and check its workflows. Signed PCC and physical device qualification remain outside this change.
+
+### Demo verification
+
+- All 24 fixture tests passed. Repeated previews matched fresh streams across both provider modes and all three policies. Edits and cancellation retired pending previews. The previous answer and an active calibration survived preview.
+- Tested oversized input and server throttling separately. The simulated Offline path is a preference. An explicit cloud requirement still permits an attempt under the default network rule.
+- Checked the native layout offscreen with paired work, a simulated hotspot, an oversized local input and Apple labels backed by fixtures. At the 600-point minimum width the preview and policy notice fit without truncation. No live PCC request was made.
