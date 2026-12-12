@@ -9,7 +9,7 @@ final class DeadlineRecoveryTests: XCTestCase {
     private func expire(_ router: AdaptiveRouter, tokens: Int = 100, workload: RoutingWorkload = .init(),
         budget: Duration = .seconds(1), preflight: Duration = .zero, policy: RoutingPolicy = .automatic,
         mode: RoutingResponseMode = .complete, expected: InferenceRoute = .cloud,
-        during: @escaping () -> Void = {}) async throws {
+        validator: RoutingValidator<String>? = nil, during: @escaping () -> Void = {}) async throws {
         var instant = ContinuousClock.now
         let context = try RoutingRequestContext(deadline: .after(budget), now: { instant }, observer: nil)
         instant = instant.advanced(by: preflight)
@@ -23,7 +23,7 @@ final class DeadlineRecoveryTests: XCTestCase {
         }
         do {
             _ = try await router.performDetailed(context: context, inputTokens: tokens, localContextCapacity: 8192,
-                policy: policy, workload: workload, availability: .init(), responseMode: mode,
+                policy: policy, workload: workload, availability: .init(), responseMode: mode, validator: validator,
                 shouldFallback: { _, _ in true }, cloud: { _, _ in late(.cloud) }, onDevice: { _, _ in late(.onDevice) })
             XCTFail("Expected the shared deadline")
         } catch RoutingRequestError.deadlineExceeded {}
@@ -120,6 +120,81 @@ final class DeadlineRecoveryTests: XCTestCase {
             _ = try await router.respond(inputTokens: 100, localContextCapacity: 500, policy: policy,
                 cloud: { "ok" }, onDevice: { "ok" })
             XCTAssertNotEqual(router.decision(inputTokens: 100, localCapacity: 500, deadline: short).reason, .recentTimeouts)
+        }
+    }
+
+    /// A success can release existing timeout evidence even when this request cannot add a new miss.
+    func testForegroundRecoveryAcrossPresetChangesProperty() async throws {
+        let adaptive = RoutingConfiguration(minimumSamples: 1, factors: [.deadline])
+        let check = RoutingValidator<String>(id: "accepted") { $0 == "ok" }
+        let deadline = RoutingDeadline.after(.milliseconds(900))
+        for lane in [InferenceRoute.onDevice, .cloud] {
+            let policy: RoutingPolicy = lane == .cloud ? .cloudRequired : .localOnly
+            for mode in [RoutingResponseMode.complete, .streaming] {
+                for validated in [false, true] where !validated || mode == .complete {
+                    let budget = RoutingCloudBudget(maximumCalls: 1)
+                    let router = AdaptiveRouter(monitorConnection: false, configuration: adaptive,
+                        persistence: .memoryOnly, cloudBudget: budget)
+                    try await expire(router, policy: policy, mode: mode, expected: lane)
+                    budget.reset()
+                    let before = router.preview(inputTokens: 100, localContextCapacity: 8192,
+                        deadline: deadline, responseMode: mode)
+                    XCTAssertEqual(before.decision.reason, .recentTimeouts)
+                    XCTAssertNotEqual(before.firstRoute, lane)
+
+                    for tokens in [200, 100] {
+                        if !validated { router.applySelectionPreset(.fastest) }
+                        if mode == .streaming {
+                            let stream: AsyncThrowingStream<RoutingStreamEvent<String>, any Error> =
+                                router.streamOwned(inputTokens: tokens, localContextCapacity: 8192, policy: policy,
+                                    deadline: deadline, cloud: { RoutingProviderStream { $0.yield("ok") } },
+                                    onDevice: { RoutingProviderStream { $0.yield("ok") } })
+                            var completed: InferenceRoute?
+                            for try await event in stream {
+                                if case .completed(let result) = event { completed = result.route }
+                            }
+                            XCTAssertEqual(completed, lane)
+                        } else {
+                            let result = try await router.respondDetailed(inputTokens: tokens, localContextCapacity: 8192,
+                                policy: policy, deadline: deadline, validator: validated ? check : nil,
+                                cloud: { "ok" }, onDevice: { "ok" })
+                            XCTAssertEqual(result.route, lane)
+                        }
+                        router.applySelectionPreset(adaptive)
+                        if lane == .cloud { budget.reset() }
+                        let after = router.preview(inputTokens: 100, localContextCapacity: 8192,
+                            deadline: deadline, responseMode: mode)
+                        let evidence = try XCTUnwrap(after.decision.assessment)
+                        XCTAssertEqual(lane == .cloud ? evidence.cloudTimeouts : evidence.localTimeouts,
+                            tokens == 100 ? 0 : 1)
+                        XCTAssertEqual(after.decision.reason == .recentTimeouts, tokens != 100)
+                    }
+                    if lane == .onDevice && mode == .complete {
+                        let actual = try await router.respond(inputTokens: 100, localContextCapacity: 8192,
+                            deadline: deadline, cloud: { "cloud" }, onDevice: { "local" })
+                        XCTAssertEqual(actual, "local")
+                        XCTAssertEqual(budget.remainingCalls, 1)
+                    }
+                }
+            }
+        }
+    }
+
+    /// A first-update clock or validator must not opt a request into timeout learning.
+    func testDeadlineMissCollectionRemainsOptInProperty() async throws {
+        let check = RoutingValidator<String>(id: "never") { _ in XCTFail("Expired response"); return true }
+        for lane in [InferenceRoute.onDevice, .cloud] {
+            for validated in [true, false] {
+                let router = AdaptiveRouter(monitorConnection: false,
+                    configuration: .init(minimumSamples: 1, factors: validated ? [.deadline] : [.firstUpdate]),
+                    persistence: .memoryOnly)
+                try await expire(router, policy: lane == .cloud ? .cloudRequired : .localOnly, expected: lane,
+                    validator: validated ? check : nil)
+                router.applySelectionPreset(.init(minimumSamples: 1, factors: [.deadline]))
+                let decision = router.decision(inputTokens: 100, localCapacity: 8192, deadline: .after(.milliseconds(900)))
+                XCTAssertEqual(decision.assessment?.localTimeouts, 0)
+                XCTAssertEqual(decision.assessment?.cloudTimeouts, 0)
+            }
         }
     }
 

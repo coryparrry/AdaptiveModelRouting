@@ -42,6 +42,7 @@ nonisolated struct DeadlineHistory: Sendable {
     mutating func record(_ outcome: Outcome, model: InferenceRoute, tokens: Int, workload: RoutingWorkload,
         mode: RoutingResponseMode, connection: PerformanceProfile.Connection, now: Date, tolerance: Double) {
         guard tokens > 0 else { return }
+        if case .succeeded = outcome, misses[model] == nil { return }
         if model == .cloud, cloudConnection != connection {
             clearCloud()
             cloudConnection = connection

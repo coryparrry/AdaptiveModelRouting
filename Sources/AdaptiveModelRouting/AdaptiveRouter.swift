@@ -336,8 +336,11 @@ public final class AdaptiveRouter {
         }
         if let calibrationIdentifier { updateCalibrationIdentifier(calibrationIdentifier) }
         let snapshot = snapshot()
-        if validator == nil, configuration.factors.contains(.deadline), inputTokens > 0 {
+        if inputTokens > 0 {
+            // Any comparable foreground success can retire a miss, even after a preset change.
+            let learnMisses = validator == nil && configuration.factors.contains(.deadline)
             context.onDeadlineOutcome = { [weak self] model, outcome in
+                if case .expired = outcome, !learnMisses { return }
                 guard let self, snapshot.profileGeneration == self.profileGeneration,
                       model == .onDevice || snapshot.generation == self.generation else { return }
                 self.profile.deadlines.record(outcome, model: model, tokens: inputTokens, workload: workload,

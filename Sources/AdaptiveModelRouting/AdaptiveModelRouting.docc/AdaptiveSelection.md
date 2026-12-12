@@ -77,7 +77,9 @@ The clock includes tokenization and preflight. Only the time left for generation
 
 The router counts first-attempt expirations after actual dispatch, separately from successful timings. At `minimumSamples` comparable expirations on only one provider, the other provider gets priority. Matches require the same delivery mode, comparable workload and at least as much generation time as the new request, allowing 5% scheduling variation capped at 50 ms. An unlimited deadline ignores this signal.
 
-The last 128 misses per provider can qualify for up to five minutes or `sampleLifetime`, whichever is shorter. They stay in memory. A comparable successful foreground answer clears that provider’s matching misses. A path change clears cloud misses, and a model change or reset clears both. Preflight failures, cancellations, secondary timeouts and app-validated requests supply no misses.
+The last 128 misses per provider can qualify for up to five minutes or `sampleLifetime`, whichever is shorter. They stay in memory. A comparable successful foreground answer clears that provider’s matching misses, even if you switch presets or validate the answer. A path change clears cloud misses, and a model change or reset clears both.
+
+Only unvalidated requests with the deadline factor enabled can add misses. Preflight failures, cancellations and secondary timeouts never add one.
 
 ### Streaming trade-off
 
