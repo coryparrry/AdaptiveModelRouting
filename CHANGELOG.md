@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/coryparrry/AdaptiveModelRouting/compare/v0.3.0...v0.4.0) (2026-12-12)
+
+
+### Features
+
+* **routing:** adapt on-device and cloud model selection ([#13](https://github.com/coryparrry/AdaptiveModelRouting/issues/13)) ([814343f](https://github.com/coryparrry/AdaptiveModelRouting/commit/814343f03c8975890550732cad8eb03158f102a8))
+
 ## [0.3.0](https://github.com/coryparrry/AdaptiveModelRouting/compare/v0.2.0...v0.3.0) (2026-11-20)
 
 
