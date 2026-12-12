@@ -38,7 +38,7 @@ The validation matrix checks 432 combinations of policy, local readiness, capaci
 
 The adaptive tests add 216 dispatch scenarios across six connection kinds, four cost and constraint combinations, three policies and three core formats. The Apple fixtures cover all four response formats and network loss while tokenization is suspended. Other tests check 384 hit-count combinations against a strict deadline, 900 combinations of timeout comparability and 512 first-update trade-offs. A real timer test returns while the provider ignores cancellation and verifies that its late answer cannot clear the miss.
 
-The response-length tests check 81 restored combinations around local capacity boundaries. All four Apple formats use the same allowance and full generation cap across different estimates. A separate replay rotates six pairs of rounded historical timings through one profile with illustrative short and long estimates. It verifies matching after reload. These are training examples, so the replay cannot establish future accuracy.
+The response-length tests restore estimates below, at and above the generation cap. They check local admission one token short, at an exact fit and with one token to spare. Negative saved counts must produce a decoding error. All four Apple formats use the same allowance and full generation cap across different estimates. A separate replay rotates six pairs of rounded historical timings through one profile with illustrative short and long estimates. It verifies matching after reload. These are training examples, so the replay cannot establish future accuracy.
 
 ## Enumerated cases
 
