@@ -40,7 +40,9 @@ final class RoutingPreviewTests: XCTestCase {
                                     XCTAssertEqual(preview.firstRoute, result.route)
                                     XCTAssertEqual(preview.blockedStatus, result.status == .completed ? nil : result.status)
                                     XCTAssertEqual(preview.calibrationRoute, router.lastCalibrationAttempt?.route)
-                                    XCTAssertEqual(Set(calls), Set([preview.firstRoute, preview.calibrationRoute].compactMap { $0 }))
+                                    let expected = [preview.firstRoute, preview.calibrationRoute].compactMap { $0 }
+                                    XCTAssertEqual(calls.count, expected.count)
+                                    XCTAssertEqual(Set(calls), Set(expected))
                                     let both = policy == .automatic && local && cloud && capacity >= 500 && quota == .available && limit == 1
                                     XCTAssertEqual(preview.fallbackRoute, both ? (validated ? .cloud : .onDevice) : nil)
                                     XCTAssertEqual(preview.localInputLimit, local && policy != .cloudRequired && capacity >= 400 ? capacity - 400 : nil)

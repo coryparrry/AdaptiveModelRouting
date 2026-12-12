@@ -55,27 +55,43 @@ final class CloudBudgetTests: XCTestCase {
         }
     }
 
-    /// A suspended local request must recheck a slot spent elsewhere and preserve the original failure.
+    /// An eligible fallback succeeds only if the second router leaves a slot for it.
     func testFallbackLosesLastSlot() async throws {
-        let budget = RoutingCloudBudget(maximumCalls: 1)
-        let first = owner(budget)
-        let second = owner(budget)
-        first.updateConnection(.init(kind: .offline))
-        do {
-            let _: String? = try await first.respond(inputTokens: 100, localContextCapacity: 800,
-                cloud: { XCTFail("The other router spent the slot"); return "wrong" }, onDevice: {
-                    _ = try await second.respond(inputTokens: 100, localContextCapacity: 800,
-                        policy: .cloudRequired, cloud: { "ok" }, onDevice: { "wrong" })
-                    throw URLError(.timedOut)
-                })
-            XCTFail("Expected original error")
-        } catch let error as URLError { XCTAssertEqual(error.code, .timedOut) }
-        XCTAssertEqual(budget.usedCalls, 1)
-        XCTAssertEqual(first.decision(inputTokens: 100, localCapacity: 800).reason, .cloudBudgetExhausted)
-        try second.resetProfile()
-        XCTAssertEqual(budget.remainingCalls, 0)
-        budget.reset()
-        XCTAssertEqual(first.cloudBudget?.remainingCalls, 1)
+        let validator = RoutingValidator<String>(id: "local-first") { _ in true }
+        for limit in 1...2 {
+            let budget = RoutingCloudBudget(maximumCalls: limit)
+            let first = owner(budget)
+            let second = owner(budget)
+            first.updateConnection(.init(kind: .wifi))
+            second.updateConnection(.init(kind: .wifi))
+            let plan = first.preview(inputTokens: 100, localContextCapacity: 800, validator: validator)
+            XCTAssertEqual(plan.firstRoute, .onDevice)
+            XCTAssertEqual(plan.fallbackRoute, .cloud)
+            XCTAssertNil(plan.calibrationRoute)
+            var calls: [String] = []
+            do {
+                let result = try await first.respond(inputTokens: 100, localContextCapacity: 800,
+                    validator: validator, cloud: { calls.append("fallback"); return "recovered" }, onDevice: {
+                        calls.append("local")
+                        _ = try await second.respond(inputTokens: 100, localContextCapacity: 800,
+                            policy: .cloudRequired, cloud: { calls.append("other"); return "ok" },
+                            onDevice: { XCTFail(); return "wrong" })
+                        throw URLError(.timedOut)
+                    })
+                XCTAssertEqual(limit, 2)
+                XCTAssertEqual(result, "recovered")
+            } catch let error as URLError {
+                XCTAssertEqual(limit, 1)
+                XCTAssertEqual(error.code, .timedOut)
+            }
+            XCTAssertEqual(calls, limit == 1 ? ["local", "other"] : ["local", "other", "fallback"])
+            XCTAssertEqual(budget.usedCalls, limit)
+            XCTAssertEqual(first.decision(inputTokens: 100, localCapacity: 800).reason, .cloudBudgetExhausted)
+            try second.resetProfile()
+            XCTAssertEqual(budget.remainingCalls, 0)
+            budget.reset()
+            XCTAssertEqual(first.cloudBudget?.remainingCalls, limit)
+        }
     }
 
     /// Contention across many owners cannot oversubscribe the last slots even when the provider suspends.

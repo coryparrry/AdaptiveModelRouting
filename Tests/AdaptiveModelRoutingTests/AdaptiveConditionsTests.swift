@@ -65,6 +65,7 @@ final class AdaptiveConditionsTests: XCTestCase {
                     cloud: { calls.append(.cloud); return "cloud" }, onDevice: { calls.append(.onDevice); return "local" })
                 await router.waitForCalibration()
                 XCTAssertEqual(result.decision, preview.decision)
+                XCTAssertEqual(calls.count, lowPower || hot ? 1 : 2)
                 XCTAssertEqual(Set(calls), lowPower || hot ? [.cloud] : [.cloud, .onDevice])
                 XCTAssertEqual(router.lastCalibrationAttempt?.route, preview.calibrationRoute)
                 try await train(router, model: .onDevice, seconds: [0.1, 0.1, 0.1])
