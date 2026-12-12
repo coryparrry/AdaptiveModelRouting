@@ -30,9 +30,9 @@ A validator runs synchronously on the main actor. Keep it cheap and free of side
 
 ## How the router learns
 
-By default, two consecutive comparable local rejections and an accepted latest comparable cloud answer move cloud to the front. A local success, a cloud rejection or expired evidence can restore local preference. There is no periodic paid probe. The next eligible request makes the check.
+By default, the router prefers cloud after two consecutive comparable local rejections if the latest comparable cloud answer passed. A comparable local success, a comparable cloud rejection or expired evidence can restore local preference. There is no periodic paid probe. The next eligible request makes the check.
 
-Evidence uses the validator identifier, input size, expected output size and the provider's session state. Use a stable, non-sensitive identifier and change it when the rule or output type changes. Separate workloads and model identifiers as described in <doc:CalibrationAndStorage>. The router hashes the identifier and stores only verdicts, size/session metadata and dates. It never writes the answers. Choose `.memoryOnly` to avoid disk storage.
+Evidence uses the validator identifier, input size, expected output size, generation cap and the provider's session state. Use a stable, non-sensitive identifier and change it when the rule or output type changes. Separate workloads and model identifiers as described in <doc:CalibrationAndStorage>. The router hashes the identifier and stores only verdicts, size/session metadata and dates. It never writes the answers. Choose `.memoryOnly` to avoid disk storage.
 
 The default evidence window is five minutes, capped by the configured timing sample lifetime. Set `rejectionThreshold` and `evidenceLifetime` on the validator to tune it. Each provider retains at most 128 verdicts across rules. A zero token count skips learning. The policy uses validation history in place of latency ranking, and `decision.validationEvidence` explains the comparison.
 

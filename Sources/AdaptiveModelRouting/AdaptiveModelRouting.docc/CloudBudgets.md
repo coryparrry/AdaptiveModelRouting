@@ -1,6 +1,6 @@
 # Limit cloud calls across workloads
 
-Share one allowance between routers when several features draw on the same pool of cloud calls.
+Share one allowance between routers when several features draw on the same pool of cloud calls. The budget and its routers are isolated to `@MainActor`. Run this example on the main actor, including the read of `remainingCalls`.
 
 ```swift
 let budget = RoutingCloudBudget(maximumCalls: 20)
@@ -8,6 +8,9 @@ let notes = FoundationModelsRouter(workload: "notes", cloudBudget: budget)
 let titles = FoundationModelsRouter(workload: "titles", cloudBudget: budget)
 let result = try await notes.respondDetailed(to: "Summarize the public schedule.")
 print(result.route as Any, budget.remainingCalls)
+
+let plan = try await titles.preview(for: "Suggest a title for the public schedule.")
+print(plan.firstRoute as Any, plan.remainingCloudCalls as Any)
 ```
 
 An empty allowance makes cloud unavailable. Automatic requests can still run locally if the model is ready and the input fits. Cloud-required requests never downgrade to local. A detailed cloud-required request with an empty budget reports an unavailable result with no attempts. An exhausted budget during fallback preserves the original error. Standalone cloud measurement throws ``RoutingCloudBudget/Exhausted``.

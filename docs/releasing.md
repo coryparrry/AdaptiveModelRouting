@@ -14,7 +14,7 @@ GitHub runners need the Apple SDK to compile the adapter. All executable test fl
 
 ## Publish and verify
 
-The repository owner controls public visibility. The publish workflow requires the repository to be public.
+The repository owner controls public visibility. Before making it public, review the source and history, PRs, and Actions logs that will become visible. The publish workflow requires the repository to be public.
 
 After a successful rehearsal, run the same workflow from `main` with the same tag and full SHA and select **Publish**. The workflow repeats the staging checks, rechecks the draft and remote tag, and publishes the draft. Publication creates the stable Git tag that Xcode and SwiftPM use. The verification job independently resolves and builds that version from the public GitHub URL and compares the resolved commit to the staged commit.
 

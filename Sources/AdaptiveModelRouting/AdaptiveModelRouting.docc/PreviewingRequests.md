@@ -34,4 +34,14 @@ For custom providers, the core preview is synchronous. Supply the same counts, w
 
 For a zero or negative deadline, the core preview reports `requestError == .invalidDeadline`, `blockedStatus == .unavailable` and no foreground, fallback or calibration route. Provider readiness still describes the underlying providers. An Apple preview or a real request throws `RoutingRequestError.invalidDeadline` before preflight.
 
-Pass `responseMode: .streaming` to preview a stream with the `.firstUpdate` factor. For example, `try await router.preview(for: prompt, responseMode: .streaming)` considers early snapshots. Complete responses use the default `.complete` mode. Inspect `plan.decision.assessment` to see how <doc:AdaptiveSelection> evaluated the available timings and conditions.
+## Preview a stream
+
+Pass `responseMode: .streaming` to preview a stream. To weigh time to the first snapshot, choose `.adaptive` or enable the `.firstUpdate` factor explicitly. The default `.fastest` preset leaves this factor off.
+
+```swift
+let chat = FoundationModelsRouter(workload: "chat", configuration: .adaptive)
+let streamPlan = try await chat.preview(for: "Explain a solar eclipse.", responseMode: .streaming)
+print(streamPlan.firstRoute as Any)
+```
+
+When both providers have enough comparable streaming history, the router weighs an earlier first snapshot against any extra time to finish. Inspect `streamPlan.decision.assessment` to see how <doc:AdaptiveSelection> evaluated the available timings and conditions. Complete responses use the default `.complete` mode.

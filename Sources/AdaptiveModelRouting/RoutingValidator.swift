@@ -24,7 +24,7 @@ public nonisolated struct RoutingValidator<Value>: Sendable {
 
 /// Comparable validation outcomes behind a local-first or learned cloud preference.
 public nonisolated struct RoutingValidationEvidence: Equatable, Sendable {
-    /// Consecutive recent local rejections since the most recent accepted local answer.
+    /// Consecutive recent local rejections among comparable requests. A comparable local acceptance ends the streak.
     public let consecutiveLocalRejections: Int
     /// The latest comparable cloud verdict, or nil when there is no recent evidence.
     public let lastCloudAccepted: Bool?

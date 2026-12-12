@@ -41,6 +41,7 @@ public nonisolated struct RoutingWorkload: Codable, Equatable, Sendable {
     /// Restores the same capped estimate as a new workload and rejects negative token counts.
     public init(from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
+        /// Report the offending key before the initializer checks its preconditions.
         func tokenCount(_ key: CodingKeys) throws -> Int? {
             let count = try fields.decodeIfPresent(Int.self, forKey: key)
             if let count, count < 0 {
