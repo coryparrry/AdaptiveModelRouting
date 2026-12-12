@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.4.0](https://github.com/coryparrry/AdaptiveModelRouting/compare/v0.3.0...v0.4.0) (2026-12-12)
+
+You can now check an on-device answer before spending a cloud call, share a call limit across features, and preview where a request could run. The [new routing controls](https://github.com/coryparrry/AdaptiveModelRouting/pull/13) are opt-in. `.fastest` remains the default.
+
+### Choosing a model
+
+- **Adapt to current conditions.** The new `.adaptive` preset considers the time left, recent timeouts, connection quality and cost, device heat, and work already running on the router. For streams, it weighs an earlier first update against any extra time to finish.
+- **Distinguish short and long replies.** Use `expectingResponseTokens(_:)` to learn separate timings for a one-word label and a detailed summary of the same document. The estimate leaves the generation limit unchanged.
+- **Preview a request.** See which model would run first, which could take over, and whether calibration is planned. If neither can start, `RoutingPreview` can flag input that needs splitting. A preview runs no inference and reserves no cloud calls.
+
+### Controlling cloud use
+
+- **Validate complete answers.** Use `RoutingValidator` to reject an unexpected label or check fields in a typed response. With both providers eligible, validated requests start on device and can retry once in the cloud. Repeated local rejections and a recent cloud success can put the cloud first for similar requests.
+- **Share a call limit.** Pass one `RoutingCloudBudget` to multiple routers. A cloud call counts when it starts, even if it fails or is cancelled. Optional cloud calibration stays off unless you give it an allowance.
+- **Restrict cloud access.** Set `cloudNetwork` to `.unrestrictedWiFiOrWired` to allow new cloud calls only on unrestricted Wi-Fi or Ethernet, including during fallback. Use `.localOnly` for prompts that must stay on the device.
+
+### Upgrading from 0.3.0
+
+If you use `.upToNextMinor(from: "0.3.0")` in SwiftPM, change the lower bound to `"0.4.0"`. Update exhaustive switches for the [new `RoutingReason` cases](https://github.com/coryparrry/AdaptiveModelRouting/blob/814343f03c8975890550732cad8eb03158f102a8/README.md#storage-and-migration) and `RoutingAttempt.Outcome.rejected`.
+
+On macOS 27+, run `swift run --package-path Demo RoutingWalkthrough` from the repository root. The [offline walkthrough](https://github.com/coryparrry/AdaptiveModelRouting/blob/814343f03c8975890550732cad8eb03158f102a8/Demo/README.md#offline-walkthrough) shows how the router handles rejected labels and an exhausted cloud budget.
+
 ## [0.3.0](https://github.com/coryparrry/AdaptiveModelRouting/compare/v0.2.0...v0.3.0) (2026-11-20)
 
 
