@@ -116,3 +116,13 @@ Check fully labelled references against both the tagged module and the working m
 The same twelve labelled references passed against `v0.3.0`, failed against `c98d55d` and passed after forwarding was implemented. SwiftPM also diagnosed missing defaults on an intermediate set of overloads. The final signatures include the original defaults, drawing configuration values from the fastest preset. All 88 focused tests passed, followed by four direct stored-reference tests covering the Apple adapter, configuration and live and replayed policy.
 
 `swift package --scratch-path .build/factors-api --jobs 1 diagnose-api-breaking-changes v0.3.0 --products AdaptiveModelRouting` exits nonzero for the ten new routing reasons and one new attempt outcome. The API report contains no other changes it classifies as breaking. The README lists the cases for exhaustive switches. An untyped reference to an overloaded name can need labels or a function type.
+
+### Review corrections
+
+The independent review of `4bffab0..f4520c6` identified two inconsistencies. A successful paired stream used for recovery can omit its first-update timing in the foreground result and callback. A synchronous preview can advertise dispatches for a deadline that execution rejects.
+
+Exercise both recovery directions with timing enabled and disabled, with the secondary operation already complete or still running. Preserve the original provider measurement for learning. Count only the foreground wait until the recovered snapshot is available in the foreground attempt. Avoid double training, duplicate generation and early publication.
+
+Exercise nonpositive deadlines against actual execution across policies, capacities and formats. Return a blocked core preview with an explicit request error and no scheduled work. Keep valid previews, Apple preflight errors and provider eligibility intact. Scope the changes to request timing, routing and preview, the streaming and preview guides, regression tests and fault checks.
+
+The new tests failed on both defects before the implementation changed. All eight measured recoveries omitted the first-update time. The 72 invalid requests never dispatched, while the previews could still show a route or recommend chunking. The corrected foreground timing now uses its own start and publication times. The synchronous preview reports `.invalidDeadline` in `requestError`, including the overload with a validator. All 87 focused tests passed, including 36 Apple preview combinations that never reached provider inspection.

@@ -5,6 +5,12 @@ import Synchronization
 public nonisolated enum RoutingDeadline: Equatable, Sendable {
     case after(Duration)
     case unlimited
+
+    /// Keep the synchronous planning check identical to admission before preflight.
+    var validationError: RoutingRequestError? {
+        if case .after(let duration) = self, duration <= .zero { return .invalidDeadline }
+        return nil
+    }
 }
 
 /// Request-control failures are distinct from provider failures and never authorize deadline fallback.
@@ -42,9 +48,9 @@ final class RoutingRequestContext {
     /// Resolves a positive monotonic deadline before preflight starts.
     init(deadline: RoutingDeadline, now: @escaping () -> ContinuousClock.Instant = { .now },
         observer: ((RoutingAttempt) -> Void)?) throws {
+        if let error = deadline.validationError { throw error }
         switch deadline {
         case .after(let duration):
-            guard duration > .zero else { throw RoutingRequestError.invalidDeadline }
             cutoff = now().advanced(by: duration)
         case .unlimited: cutoff = nil
         }
@@ -90,6 +96,12 @@ final class RoutingRequestContext {
     func recordFirstUpdate() {
         guard measureFirstUpdate, firstUpdateSeconds == nil, let dispatchedAt else { return }
         firstUpdateSeconds = seconds(since: dispatchedAt)
+    }
+
+    /// Only the final probe snapshot is published on recovery. Its foreground wait starts at promotion.
+    func recordPromotedUpdate(from probe: RoutingRequestContext) {
+        guard probe.firstUpdateSeconds != nil, firstUpdateSeconds == nil, let attempt else { return }
+        firstUpdateSeconds = seconds(since: attempt.started)
     }
 
     /// Drops a fallback wait when its optional worker declined before invoking any provider.

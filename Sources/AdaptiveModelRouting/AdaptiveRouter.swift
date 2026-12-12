@@ -247,8 +247,9 @@ public final class AdaptiveRouter {
             policy: policy, workload: workload, ready: ready, validationRule: validationRule,
             deadline: deadline, responseMode: responseMode)
         let other: InferenceRoute = decision.route == .cloud ? .onDevice : .cloud
+        let requestError = previewOnly ? deadline?.validationError : nil
         var probe: InferenceRoute?
-        if validationRule == nil, other != .cloud || cloudBudget?.permitsCalibration != false {
+        if requestError == nil, validationRule == nil, other != .cloud || cloudBudget?.permitsCalibration != false {
             let required = profile.needsCalibration(inputTokens: inputTokens, localCapacity: localCapacity,
                 connection: connection, now: now, configuration: configuration, policy: policy,
                 workload: workload, availability: ready, decision: decision)
@@ -259,7 +260,7 @@ public final class AdaptiveRouter {
         }
         return RoutingPreview(decision: decision, availability: ready, inputTokens: inputTokens,
             localCapacity: localCapacity, reserve: workload.responseReserve(minimum: configuration.localResponseReserve),
-            calibrationRoute: probe, remainingCloudCalls: cloudBudget?.remainingCalls)
+            calibrationRoute: probe, remainingCloudCalls: cloudBudget?.remainingCalls, requestError: requestError)
     }
 
     /// Preserves the original value-only API and native error/cancellation behavior.
@@ -479,7 +480,10 @@ public final class AdaptiveRouter {
         do {
             let value = try await probe.task.value.value
             try context.checkActive()
-            if let value { try onValue?(value, probe.route) }
+            if let value, let onValue {
+                try onValue(value, probe.route)
+                context.recordPromotedUpdate(from: probe.context)
+            }
             if value == nil && probe.context.attempts.isEmpty {
                 context.discardUndispatchedAttempt()
                 return nil

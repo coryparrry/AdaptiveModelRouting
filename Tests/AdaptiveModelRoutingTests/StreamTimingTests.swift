@@ -162,6 +162,95 @@ final class StreamTimingTests: XCTestCase {
         }
     }
 
+    /// Reusing a secondary stream must time the foreground wait and train the original provider exactly once.
+    @MainActor
+    func testPromotedStreamTimingProperty() async throws {
+        let profiles = try CostProfiles(cloudAge: 601)
+        defer { profiles.cleanup() }
+        for primary in [InferenceRoute.cloud, .onDevice] {
+            let recovery: InferenceRoute = primary == .cloud ? .onDevice : .cloud
+            let scenario = CostScenario(policy: .automatic, paired: true,
+                training: primary == .cloud ? .cold : .localFaster, localReady: true, cloudReady: true,
+                offline: false, capacity: 8192, cloud: .success, local: .success)
+            for enabled in [false, true] {
+                for finishedEarly in [false, true] {
+                    for snapshots in [1, 3] {
+                        let router = try profiles.router(scenario, configuration: .init(factors: enabled ? [.firstUpdate] : []))
+                        let originalCount = router.profile.samples.count
+                        let failed = RoutingTestSignal()
+                        var calls: [InferenceRoute] = []
+                        var reported: [RoutingAttempt] = []
+                        var updates: [String] = []
+                        var result: RoutingResult<String>?
+                        /// Force both possible completion orders without relying on a wall-clock delay.
+                        func provider(_ route: InferenceRoute) -> RoutingProviderStream<String> {
+                            calls.append(route)
+                            return RoutingProviderStream { output in
+                                if route == primary {
+                                    if finishedEarly { await router.waitForCalibration() }
+                                    return
+                                }
+                                if !finishedEarly { await failed.wait() }
+                                for index in 1...snapshots { output.yield("snapshot \(index)") }
+                            }
+                        }
+                        let stream = router.streamOwned(inputTokens: 100, localContextCapacity: 8192, workload: profiles.workload,
+                            onAttempt: { reported.append($0); if $0.route == primary { failed.signal() } },
+                            cloud: { provider(.cloud) }, onDevice: { provider(.onDevice) })
+                        for try await event in stream {
+                            if case .update(let text, _) = event { updates.append(text) }
+                            if case .completed(let final) = event { result = final }
+                        }
+                        await router.waitForCalibration()
+                        let completed = try XCTUnwrap(result)
+                        XCTAssertEqual(completed.route, recovery)
+                        XCTAssertEqual(completed.attempts, reported)
+                        XCTAssertEqual(reported.map(\.route), [primary, recovery])
+                        XCTAssertNil(reported.first?.firstUpdateSeconds)
+                        XCTAssertEqual(updates, ["snapshot \(snapshots)"])
+                        XCTAssertEqual(calls.count, 2)
+                        XCTAssertEqual(Set(calls), [.cloud, .onDevice])
+                        XCTAssertEqual(router.profile.samples.count, originalCount + 1)
+                        let hidden = try XCTUnwrap(router.lastCalibrationAttempt)
+                        XCTAssertEqual(hidden.route, recovery)
+                        XCTAssertEqual(hidden.firstUpdateSeconds != nil, enabled)
+                        XCTAssertEqual(router.profile.samples.last?.firstUpdateSeconds, hidden.firstUpdateSeconds)
+                        let visible = try XCTUnwrap(reported.last)
+                        XCTAssertEqual(visible.outcome, .succeeded)
+                        XCTAssertEqual(visible.firstUpdateSeconds != nil, enabled)
+                        if let first = visible.firstUpdateSeconds {
+                            XCTAssertGreaterThanOrEqual(first, 0)
+                            XCTAssertLessThanOrEqual(first, visible.seconds)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// A late promotion must not copy a provider latency longer than the complete foreground wait.
+    @MainActor
+    func testPromotedUpdateUsesForegroundClock() throws {
+        for wait in [0, 1, 250, 2_000] {
+            var clock = ContinuousClock.now
+            let probe = try RoutingRequestContext(deadline: .unlimited, now: { clock }, observer: nil)
+            try probe.begin(.onDevice)
+            probe.recordDispatch(factors: [.firstUpdate])
+            clock = clock.advanced(by: .seconds(1))
+            probe.recordFirstUpdate()
+            let foreground = try RoutingRequestContext(deadline: .unlimited, now: { clock }, observer: nil)
+            try foreground.begin(.onDevice)
+            clock = clock.advanced(by: .milliseconds(wait))
+            probe.finishAttempt(.succeeded)
+            foreground.recordPromotedUpdate(from: probe)
+            clock = clock.advanced(by: .seconds(1))
+            foreground.recordPromotedUpdate(from: probe)
+            foreground.finishAttempt(.succeeded)
+            XCTAssertEqual(foreground.attempts.last?.firstUpdateSeconds, Double(wait) / 1_000)
+            XCTAssertEqual(probe.attempts.last?.firstUpdateSeconds, 1)
+        }
+    }
+
     /// A snapshot from a failed stream can be diagnosed but never becomes positive training evidence.
     @MainActor
     func testFailedStreamDoesNotTrainFirstUpdate() async throws {

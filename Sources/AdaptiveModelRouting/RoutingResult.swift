@@ -103,7 +103,8 @@ public nonisolated struct RoutingAttempt: Equatable, Sendable {
     public let route: InferenceRoute
     public let seconds: Double
     public let outcome: Outcome
-    /// Time until the first provider snapshot when first-update measurement was enabled.
+    /// Time to the first snapshot when measurement is enabled. For a promoted probe, this is
+    /// the wait from foreground recovery to publication of the probe's final snapshot.
     public let firstUpdateSeconds: Double?
 }
 

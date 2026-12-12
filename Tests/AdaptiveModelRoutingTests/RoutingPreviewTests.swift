@@ -54,6 +54,71 @@ final class RoutingPreviewTests: XCTestCase {
         XCTAssertEqual(cases, 720)
     }
 
+    /// Every deadline rejected by execution must block all three preview routes before capacity or policy can select one.
+    func testInvalidDeadlinePreviewProperty() async throws {
+        for config in [RoutingConfiguration.fastest, .adaptive] {
+            let budget = RoutingCloudBudget(maximumCalls: 3, maximumCalibrationCalls: 1)
+            let router = AdaptiveRouter(monitorConnection: false, configuration: config,
+                persistence: .memoryOnly, cloudBudget: budget)
+            router.deviceConditions = { (false, false) }
+            let original = router.preview(inputTokens: 100, localContextCapacity: 500)
+            XCTAssertEqual(original.firstRoute, .cloud)
+            XCTAssertEqual(original.calibrationRoute, .onDevice)
+            XCTAssertNil(original.requestError)
+            let rule = RoutingValidator<String>(id: "preview") { _ in XCTFail("Preview invoked validator"); return true }
+            for policy in [RoutingPolicy.automatic, .cloudRequired, .localOnly] {
+                for capacity in [499, 500] {
+                    for interval in [Duration.zero, .nanoseconds(-1), .seconds(-2)] {
+                        let deadline = RoutingDeadline.after(interval)
+                        let validated = router.preview(inputTokens: 100, localContextCapacity: capacity, policy: policy,
+                            deadline: deadline, validator: rule)
+                        XCTAssertEqual(validated.requestError, .invalidDeadline)
+                        XCTAssertNil(validated.firstRoute)
+                        XCTAssertNil(validated.fallbackRoute)
+                        for mode in [RoutingResponseMode.complete, .streaming] {
+                            let preview = router.preview(inputTokens: 100, localContextCapacity: capacity,
+                                policy: policy, deadline: deadline, responseMode: mode)
+                            XCTAssertNil(preview.firstRoute)
+                            XCTAssertNil(preview.fallbackRoute)
+                            XCTAssertNil(preview.calibrationRoute)
+                            XCTAssertEqual(preview.blockedStatus, .unavailable)
+                            XCTAssertEqual(preview.requestError, .invalidDeadline)
+                            do {
+                                if mode == .complete {
+                                    _ = try await router.respond(inputTokens: 100, localContextCapacity: capacity,
+                                        policy: policy, deadline: deadline,
+                                        cloud: { XCTFail("Unexpected cloud dispatch"); return "cloud" },
+                                        onDevice: { XCTFail("Unexpected local dispatch"); return "local" })
+                                } else {
+                                    let stream: AsyncThrowingStream<RoutingStreamEvent<String>, any Error> =
+                                        router.streamOwned(inputTokens: 100, localContextCapacity: capacity,
+                                            policy: policy, deadline: deadline,
+                                            cloud: { XCTFail("Unexpected cloud dispatch"); return nil },
+                                            onDevice: { XCTFail("Unexpected local dispatch"); return RoutingProviderStream { _ in } })
+                                    for try await _ in stream { XCTFail("Unexpected stream event") }
+                                }
+                                XCTFail("Expected invalid deadline")
+                            } catch RoutingRequestError.invalidDeadline {}
+                        }
+                    }
+                }
+            }
+            for deadline in [RoutingDeadline.unlimited, .after(.nanoseconds(1)), .after(.seconds(1))] {
+                let valid = router.preview(inputTokens: 100, localContextCapacity: 500, deadline: deadline)
+                XCTAssertNil(valid.requestError)
+                XCTAssertEqual(valid.firstRoute, .cloud)
+                XCTAssertEqual(valid.calibrationRoute, .onDevice)
+                let validated = router.preview(inputTokens: 100, localContextCapacity: 500, deadline: deadline, validator: rule)
+                XCTAssertNil(validated.requestError)
+                XCTAssertEqual(validated.firstRoute, .onDevice)
+            }
+            XCTAssertEqual(router.preview(inputTokens: 100, localContextCapacity: 500), original)
+            XCTAssertEqual(budget.usedCalls, 0)
+            XCTAssertNil(router.lastCalibrationAttempt)
+            XCTAssertTrue(router.profile.samples.isEmpty)
+        }
+    }
+
     /// Repeated display of a plan must not consume the next due calibration request.
     func testPreviewLeavesCadenceUntouched() async throws {
         let configuration = RoutingConfiguration(calibration: .paired(refreshEvery: 3))

@@ -534,6 +534,33 @@ final class FoundationModelsRouterTests: XCTestCase {
         XCTAssertEqual(backend.routes, [.onDevice, .onDevice])
     }
 
+    /// Apple previews reject the same invalid intervals as execution, before inspecting either provider.
+    func testInvalidDeadlineSkipsApplePreflight() async throws {
+        let (router, backend, directory) = fixture(configuration: .adaptive)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        for policy in [RoutingPolicy.automatic, .localOnly, .cloudRequired] {
+            for interval in [Duration.zero, .nanoseconds(-1), .seconds(-2)] {
+                let deadline = RoutingDeadline.after(interval)
+                for mode in [RoutingResponseMode.complete, .streaming] {
+                    for typed in [false, true] {
+                        do {
+                            if typed {
+                                _ = try await router.preview(for: "sample", generating: Summary.self,
+                                    policy: policy, deadline: deadline, responseMode: mode)
+                            } else {
+                                _ = try await router.preview(for: "sample", policy: policy, deadline: deadline, responseMode: mode)
+                            }
+                            XCTFail("Invalid deadline should block preflight")
+                        } catch RoutingRequestError.invalidDeadline {}
+                    }
+                }
+            }
+        }
+        XCTAssertTrue(backend.inspectedPolicies.isEmpty)
+        XCTAssertEqual(backend.tokenCalls, 0)
+        XCTAssertTrue(backend.routes.isEmpty)
+    }
+
     /// The request deadline starts before token counting rather than only before inference.
     func testDeadlineIncludesPreflight() async throws {
         let (router, backend, directory) = fixture()
