@@ -130,7 +130,8 @@ enum DemoRoutingOwner {
 @Observable
 public final class DemoModel {
     public var prompt = "Summarize the trade-offs between local and cloud models." {
-        didSet { if prompt != oldValue { invalidatePreview() } }
+        // Canonically equivalent strings can still have different token counts.
+        didSet { if !prompt.utf8.elementsEqual(oldValue.utf8) { invalidatePreview() } }
     }
     public var mode: DemoMode = .simulated {
         willSet { if mode != newValue { leaveMode() } }

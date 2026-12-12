@@ -180,6 +180,36 @@ final class DemoModelTests: XCTestCase {
         XCTAssertFalse(empty.canStart)
     }
 
+    /// Equivalent Unicode text can cross the local input limit when a tokenizer sees different bytes.
+    func testPreviewInvalidationForEquivalentUnicodePromptsProperty() async throws {
+        for (compact, expanded, count) in [("\u{E9}", "e\u{301}", 12_000), ("\u{AC00}", "\u{1100}\u{1161}", 7_000)] {
+            let fits = String(repeating: compact, count: count)
+            let oversized = String(repeating: expanded, count: count)
+            XCTAssertEqual(fits, oversized)
+            for (from, to, willFit) in [(fits, oversized, false), (oversized, fits, true)] {
+                for pending in [true, false] {
+                    let (model, root) = model()
+                    defer { try? FileManager.default.removeItem(at: root) }
+                    model.prompt = from
+                    model.previewRoute()
+                    if !pending {
+                        await model.waitUntilFinished()
+                        let before = try XCTUnwrap(model.routePreview)
+                        XCTAssertEqual(before.first != nil, !willFit)
+                    }
+                    model.prompt = to
+                    XCTAssertFalse(model.isPreviewing)
+                    XCTAssertNil(model.routePreview)
+                    model.previewRoute()
+                    await model.waitUntilFinished()
+                    let after = try XCTUnwrap(model.routePreview)
+                    XCTAssertEqual(after.first != nil, willFit)
+                    XCTAssertTrue(model.attempts.isEmpty)
+                }
+            }
+        }
+    }
+
     /// Planning the next request must not cancel a running probe or erase the previous result.
     func testPreviewPreservesPreviousAnswerAndActiveCalibration() async {
         let (model, root) = model()

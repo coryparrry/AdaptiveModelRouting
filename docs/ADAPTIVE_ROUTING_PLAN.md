@@ -157,3 +157,8 @@ Verify with simulated policy, cancellation, capacity and recovery cases, a nativ
 - All 24 fixture tests passed. Repeated previews matched fresh streams across both provider modes and all three policies. Edits and cancellation retired pending previews. The previous answer and an active calibration survived preview.
 - Tested oversized input and server throttling separately. The simulated Offline path is a preference. An explicit cloud requirement still permits an attempt under the default network rule.
 - Checked the native layout offscreen with paired work, a simulated hotspot, an oversized local input and Apple labels backed by fixtures. At the 600-point minimum width the preview and policy notice fit without truncation. No live PCC request was made.
+
+### Pull request review corrections
+
+- A preview could survive a canonically equivalent edit that changed the input bytes. The new property test failed on pending and completed previews in both directions across the simulated local limit. Comparing the prompt's UTF-8 bytes in the demo now invalidates both forms of stale state. The test passes with composed and decomposed Latin and Korean text.
+- Check that a comparable foreground success releases an earlier deadline penalty across preset changes and validated requests. Otherwise a recovered local provider can be bypassed and a cloud call spent needlessly. Keep recording of new misses opt-in and exclude validators, optional probes, stale identities and unrelated work. Exercise both routes and delivery modes in the request runtime, test actual budget use, and recheck the isolated fault campaign and package suite against the corrected sources.
