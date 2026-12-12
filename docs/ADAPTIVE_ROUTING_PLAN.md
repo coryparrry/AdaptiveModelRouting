@@ -105,7 +105,7 @@ The first walkthrough used reverse timestamps. The profile correctly retired fut
 
 The extended fault campaign at `.build/factors-hints-mutations` detected all 48 injected faults. Both clean runs passed 229 tests, and the source and test fingerprint matched the checkout. The coverage run passed 328 tests and exercised 2,790 of 2,984 routing-library lines (93.5%).
 
-On this Mac the Release selector used a median of 15.7 microseconds of thread CPU per adaptive decision for complete replies and 16.7 for streams. Fastest used 16.2. These figures come from five batches of 10,000 calls to `PerformanceProfile.choose` with 128 synthetic observations per provider. The timing ranges overlap. The measurements exclude preflight, persistence, UI work and inference. The harness and results are in `.build/factors-verification/DecisionTiming.swift` and `decision-timing.json`.
+At `c98d55d` the Release selector on this Mac used a median of 15.7 microseconds of thread CPU per adaptive decision for complete replies and 16.7 for streams. Fastest used 16.2. These figures come from five batches of 10,000 calls to `PerformanceProfile.choose` with 128 synthetic observations per provider. The timing ranges overlap. The measurements exclude preflight, persistence, UI work and inference. The benchmark source and checkpoint summary are in `.build/factors-verification/DecisionTiming.swift` and `.build/factors-verification/timing-c98d55d.json`.
 
 ### Compatibility with 0.3.0
 
@@ -126,3 +126,20 @@ Exercise both recovery directions with timing enabled and disabled, with the sec
 Exercise nonpositive deadlines against actual execution across policies, capacities and formats. Return a blocked core preview with an explicit request error and no scheduled work. Keep valid previews, Apple preflight errors and provider eligibility intact. Scope the changes to request timing, routing and preview, the streaming and preview guides, regression tests and fault checks.
 
 The new tests failed on both defects before the implementation changed. All eight measured recoveries omitted the first-update time. The 72 invalid requests never dispatched, while the previews could still show a route or recommend chunking. The corrected foreground timing now uses its own start and publication times. The synchronous preview reports `.invalidDeadline` in `requestError`, including the overload with a validator. All 87 focused tests passed, including 36 Apple preview combinations that never reached provider inspection.
+
+### Qualification on 12 December 2026
+
+At `8853668`, `python3 scripts/validate.py --artifacts .build/factors-verification` passed all 13 stages. Debug and Release each passed 336 package tests. The run covered 39 Python tests, 20 demo tests, the walkthrough, the one-import consumer, both iOS cross-builds and DocC with warnings treated as errors. All 42 local links resolved. The verified archive contains the updated selection, preview and streaming guides. The separate worker suite passed four tests.
+
+- The coverage build passed 336 tests and exercised 2,885 of 3,086 routing-library lines (93.5%). The test suite uses fixtures for Apple inference.
+- The isolated campaign at `.build/factors-review-mutations` detected all 51 faults, including both review regressions. Both clean runs passed 237 tests and the source fingerprint matched the checkout.
+- A temporary local SwiftPM tag resolved the Release consumer to `8853668`. The original 0.3.0 consumer, both original provider examples and ten guide examples type-checked. A client using only the public API verified that both invalid plans were blocked and stream recovery reported one timed update with one call per fixture and one training sample. The API comparison still reports the eleven enum additions.
+- The offline replay tested all 4,096 ways to order six on-time or late observations for each of two providers, across 32 combinations of device, network and load conditions. All 131,072 decisions followed the documented priorities. With neutral conditions a one-second deadline changed 418 choices relative to Fastest. All 720 orderings of the six mixed-length timings kept the two winners separate.
+- Using the same benchmark protocol as above, this Release build used median thread CPU time of 20.9 microseconds for Fastest, 21.0 for Adaptive and 22.7 for adaptive streaming. Values varied between runs. These timings cover selection alone.
+- The macOS 27.3 receipt check passed with an estimate of 32 tokens and a cap of 128. Two local operations succeeded with five stream updates and zero cloud calls. A separate passive check first blocked cloud on an unknown path, then matched 20 system observations of connectivity, power and heat without changing networks.
+
+The summary, logs, replay and benchmark sources are under `.build/factors-verification`. The independent reviewer checked the fixes at `8853668`, confirmed both findings were resolved and reported no new actionable issues.
+
+### Remaining work
+
+The code is local and unreleased. Before publishing, check migration notes, run release staging, and qualify signed PCC and physical iPhone behavior with explicit opt-in. Test network changes on the target devices. The offline replays and single-Mac checks do not establish production speed, savings or answer quality.
