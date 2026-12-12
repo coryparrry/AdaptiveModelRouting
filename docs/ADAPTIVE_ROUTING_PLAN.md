@@ -164,3 +164,13 @@ Verify with simulated policy, cancellation, capacity and recovery cases, a nativ
 - Check that a comparable foreground success releases an earlier deadline penalty across preset changes and validated requests. Otherwise a recovered local provider can be bypassed and a cloud call spent needlessly. Keep recording of new misses opt-in and exclude validators, optional probes, stale identities and unrelated work. Exercise both routes and delivery modes in the request runtime, test actual budget use, and recheck the isolated fault campaign and package suite against the corrected sources.
 
 The deadline regression produced 16 failing assertions. A recovered device still triggered a cloud call, consuming the only slot. The router now clears matching misses on successful foreground answers across preset changes and after successful validation. A timed-out call can still add evidence only when the deadline factor is enabled and there is no validator. Unrelated input sizes retain their original evidence. All nine deadline recovery tests passed, including both providers and streaming. Two new mutations cover the separate rules for success and expiration.
+
+### Review and delivery
+
+Independent review covered all 64 changed files from `2ef370f` to `9eb2274`. Reviewers checked 25 routing and test files, 21 Apple API, compatibility and guide files, and 18 demo, integration and tooling files. Both issues above were reproduced, fixed and re-reviewed. All nine files changed in the corrections through `de17874` were checked again. No open findings remained.
+
+At `de17874`, `python3 scripts/validate.py --artifacts .build/pr-checks` passed all 13 stages, including 338 tests each in Debug and Release, 25 demo tests, 39 Python tests, the external consumer, walkthrough, iOS cross-builds and DocC. Four worker tests and 42 local documentation links passed separately. No signed PCC or physical device run was part of this review.
+
+The pull request tracks the hosted checks and final isolated fault results. An earlier campaign ran out of disk space in the isolated build after 42 detections. The checked-out sources were unchanged. Only completed campaigns with a passing restored baseline count toward qualification.
+
+The change remains unreleased. Before publication, review migration notes for exhaustive switches, run versioned staging on the release commit and qualify live Apple providers on supported, signed devices with explicit opt-in.
