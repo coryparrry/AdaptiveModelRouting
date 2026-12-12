@@ -104,6 +104,36 @@ final class FoundationModelsRouterTests: XCTestCase {
         XCTAssertFalse(router.isCalibrating)
     }
 
+    /// Fully labelled method references still share the active owner, deadline, policy and attempt callbacks.
+    func testStoredAppleReferences() async throws {
+        let backend = Backend()
+        let budget = RoutingCloudBudget(maximumCalls: 0)
+        let core = AdaptiveRouter(monitorConnection: false, persistence: .memoryOnly, cloudBudget: budget)
+        let router = FoundationModelsRouter(router: core, options: .init(maximumResponseTokens: 512), backend: backend)
+        let text = router.respond(to:policy:deadline:)
+        let details = router.respondDetailed(to:policy:deadline:onAttempt:)
+        let typed: @MainActor (String, Summary.Type, RoutingPolicy, RoutingDeadline?) async throws -> Summary =
+            router.respond(to:generating:policy:deadline:)
+        let typedDetails: @MainActor (String, Summary.Type, RoutingPolicy, RoutingDeadline?,
+            ((RoutingAttempt) -> Void)?) async throws -> RoutingResult<Summary> =
+            router.respondDetailed(to:generating:policy:deadline:onAttempt:)
+        var attempts: [RoutingAttempt] = []
+        let answer = try await text("synthetic", .localOnly, nil)
+        XCTAssertEqual(answer, "local")
+        let summary = try await typed("synthetic", Summary.self, .localOnly, .unlimited)
+        XCTAssertEqual(summary.text, "typed output")
+        for policy in [RoutingPolicy.automatic, .localOnly, .cloudRequired] {
+            attempts = []
+            let plain = try await details("synthetic", policy, .unlimited) { attempts.append($0) }
+            let structured = try await typedDetails("synthetic", Summary.self, policy, nil) { attempts.append($0) }
+            XCTAssertEqual(plain.route, policy == .cloudRequired ? nil : .onDevice)
+            XCTAssertEqual(structured.route, plain.route)
+            XCTAssertEqual(attempts, plain.attempts + structured.attempts)
+        }
+        XCTAssertEqual(backend.routes, Array(repeating: .onDevice, count: 6))
+        XCTAssertEqual(budget.usedCalls, 0)
+    }
+
     /// The same rule can reject long answers without steering short answers or changing the provider's cap.
     func testValidationUsesExpectedAnswerLength() async throws {
         let backend = Backend()

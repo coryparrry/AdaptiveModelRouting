@@ -106,3 +106,13 @@ The first walkthrough used reverse timestamps. The profile correctly retired fut
 The extended fault campaign at `.build/factors-hints-mutations` detected all 48 injected faults. Both clean runs passed 229 tests, and the source and test fingerprint matched the checkout. The coverage run passed 328 tests and exercised 2,790 of 2,984 routing-library lines (93.5%).
 
 On this Mac the Release selector used a median of 15.7 microseconds of thread CPU per adaptive decision for complete replies and 16.7 for streams. Fastest used 16.2. These figures come from five batches of 10,000 calls to `PerformanceProfile.choose` with 128 synthetic observations per provider. The timing ranges overlap. The measurements exclude preflight, persistence, UI work and inference. The harness and results are in `.build/factors-verification/DecisionTiming.swift` and `decision-timing.json`.
+
+### Compatibility with 0.3.0
+
+The existing consumer and examples built against the new module. SwiftPM’s comparison of the published API still reported 38 diagnostics. Eleven are intentional enum additions. The others involve changed callable signatures where new defaulted arguments alone cannot preserve stored references.
+
+Check fully labelled references against both the tagged module and the working module. Keep the old callable signatures as thin forwarding overloads with no duplicated routing logic. Cover initializer forwarding, admission, deadlines, fallback and response selection. Keep overloads isolated in the core and Apple adapter, exercise external use and add migration guidance. Check overload resolution, actual call counts and the SwiftPM API report before the final review.
+
+The same twelve labelled references passed against `v0.3.0`, failed against `c98d55d` and passed after forwarding was implemented. SwiftPM also diagnosed missing defaults on an intermediate set of overloads. The final signatures include the original defaults, drawing configuration values from the fastest preset. All 88 focused tests passed, followed by four direct stored-reference tests covering the Apple adapter, configuration and live and replayed policy.
+
+`swift package --scratch-path .build/factors-api --jobs 1 diagnose-api-breaking-changes v0.3.0 --products AdaptiveModelRouting` exits nonzero for the ten new routing reasons and one new attempt outcome. The API report contains no other changes it classifies as breaking. The README lists the cases for exhaustive switches. An untyped reference to an overloaded name can need labels or a function type.

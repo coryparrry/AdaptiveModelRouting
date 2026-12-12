@@ -177,7 +177,14 @@ Retain the task and call `streamTask.cancel()` on cancellation. The default 60-s
 
 The router stores bounded timing and health metadata locally, including first-update times when enabled. Validated calls also store verdicts and a digest of the rule identifier. Recent deadline misses, link quality, temperature, power mode and active calls stay in memory. The router saves no prompts or answers. Use `persistence: .memoryOnly` to disable disk storage for a new owner. [Calibration and storage](Sources/AdaptiveModelRouting/AdaptiveModelRouting.docc/CalibrationAndStorage.md) · [Separate opt-in usage reporting](Telemetry/README.md)
 
-**From 0.3.0 to this checkout** — Existing calls retain their default latency policy. Handle `RoutingAttempt.Outcome.rejected` and the new `RoutingReason` cases in exhaustive switches. These are `.localFirst`, `.validationHistory`, `.cloudBudgetExhausted`, `.cloudNetworkRestricted`, `.deadlineFit`, `.recentTimeouts`, `.networkPressure`, `.thermalPressure`, `.providerBusy` and `.firstUpdate`. Wrappers that store method references may need to forward the new defaulted parameters.
+**From 0.3.0 to this checkout** — Existing calls retain their default latency policy. The original callable signatures are available for stored references. For an overloaded method, use the argument labels or an explicit function type to select the intended version. [Compiled examples](Tests/SingleImportConsumer/Sources/SingleImportConsumer/StoredReferences.swift)
+
+Update exhaustive switches for the new cases.
+
+| Type | New cases |
+| --- | --- |
+| `RoutingReason` | `.localFirst`, `.validationHistory`, `.cloudBudgetExhausted`, `.cloudNetworkRestricted`, `.deadlineFit`, `.recentTimeouts`, `.networkPressure`, `.thermalPressure`, `.providerBusy`, `.firstUpdate` |
+| `RoutingAttempt.Outcome` | `.rejected` |
 
 **From 0.1.0** — Automatic routing now uses paired calibration, a 60-second request deadline and a per-app cache directory. Select `.singleProvider` to keep one-provider exploration. Provider closures are escaping and main-actor isolated.
 

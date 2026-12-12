@@ -30,6 +30,7 @@ This contract covers router-dispatched inference operations, including secondary
 | Failure policy | Recoverable provider failures classify once; refusal/invalid/unknown failures do not start fallback; cancellation bypasses classification | Dispatch matrices, RoutingPolicyTests, FoundationModelsRouterTests |
 | Preview calls | Route previews and profile inspection perform no inference | CostSafetyLifecycleTests |
 | Consumer API | Owned custom streams and Apple text/typed/streaming APIs compile through one product/import | Tests/SingleImportConsumer, compiled examples |
+| Stored operations | Fully labelled 0.3.0 calls retain hard policy, capacity, callback accounting and the owner's cloud allowance | SourceCompatibilityTests, FoundationModelsRouterTests, Tests/SingleImportConsumer |
 
 ## Additional checks for app controls
 

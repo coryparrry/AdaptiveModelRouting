@@ -36,6 +36,10 @@ def mutations() -> list[dict]:
     current_profile = "if snapshot.profileGeneration == profileGeneration && (model == .onDevice || snapshot.generation == generation) {"
     current_connection = "if model == .onDevice || snapshot.generation == generation {"
     return [
+        {"name": "drop-policy-from-stored-call", "filter": "SourceCompatibilityTests.testStoredProviderReferencesProperty",
+         "edits": [("Sources/AdaptiveModelRouting/SourceCompatibility.swift",
+                    "respondDetailed(inputTokens: inputTokens, localContextCapacity: localContextCapacity, policy: policy,",
+                    "respondDetailed(inputTokens: inputTokens, localContextCapacity: localContextCapacity, policy: .automatic,")]},
         {"name": "reserve-only-likely-response", "filter": "WorkloadEstimationTests.testRestoredOutputLimitProperty",
          "edits": [(workload, "max(minimum, expectedOutputTokens ?? 0, maximumResponseTokens ?? 0)",
                     "max(minimum, expectedOutputTokens ?? 0)")]},
@@ -225,7 +229,7 @@ def main() -> None:
     shutil.copy2(ROOT / "Package.swift", workspace / "Package.swift")
     selected = "RoutingPreviewTests|CloudBudgetTests|ValidationRoutingTests|CostSafety|CostOwnedStream|FoundationModelsRouterTests|PairedCalibrationTests|PairedStreamingTests|PresetsAndDiagnosticsTests|ProfileControlTests|Quota|RoutingAccuracyTests|RequestControlTests"
     selected += "|CloudNetworkTests|AdaptiveConditionsTests|StreamTimingTests|DeadlineRecoveryTests|AdaptiveRefreshTests|RoutingFactorsTests"
-    selected += "|WorkloadEstimationTests"
+    selected += "|WorkloadEstimationTests|SourceCompatibilityTests"
     results = []
     baseline = run("baseline", selected, workspace, artifacts, args.timeout)
     results.append(baseline)

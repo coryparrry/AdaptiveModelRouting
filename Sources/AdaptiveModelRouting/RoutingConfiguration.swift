@@ -71,7 +71,7 @@ public nonisolated struct RoutingConfiguration: Sendable {
     public let minimumFirstUpdateSavingSeconds: TimeInterval
 
     /// Chooses the lowest weighted latency after calibration, without margins or variability penalties.
-    public static var fastest: Self { .init() }
+    public static let fastest: Self = .init(factors: [])
     /// Adapts to deadlines, network cost, device pressure and active work. Limits routine probes.
     public static var adaptive: Self { .init(calibration: .paired(refreshEvery: 10), factors: .all) }
     /// Opts into a 350 ms/25% local saving requirement and a one-deviation cloud preference.
