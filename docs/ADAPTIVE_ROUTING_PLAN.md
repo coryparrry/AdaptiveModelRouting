@@ -194,8 +194,8 @@ Independent review covered all 21 follow-up files from `f8cd149` to `35e21df`, i
 ## Release automation
 
 The v0.4.0 merge left a draft because publication required manual dispatch. In
-`.github/workflows/release-me.yml`, pass only a newly created draft's tag and
-target SHA to `swift-package-release.yml`. Keep `publish-swift-package.yml` for
+`.github/workflows/release-me.yml`, pass a newly created draft's tag and
+target SHA with `publish: true` to `swift-package-release.yml`. Keep `publish-swift-package.yml` for
 manual recovery. Both callers serialize releases and share staging, publication
 and public SwiftPM verification. A failed stage leaves a draft. A failed public
 verification can leave a live tag. Follow [release recovery](releasing.md).
