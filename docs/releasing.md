@@ -5,8 +5,8 @@ Release Me uses Release Please to prepare a version and changelog PR from Conven
 ## Prepare the release
 
 1. In the repository's Actions settings, enable **Allow GitHub Actions to create and approve pull requests** so Release Please can open the PR. The workflow only creates or updates it. A maintainer uses **Approve workflows to run** on the bot PR if GitHub holds its checks for approval.
-2. Review the generated version, changelog, and migration notes. Wait for Swift validation on the PR before merging it. Release Me creates a GitHub draft at the merged commit and waits for it to be published before proposing another version. The draft has no stable Git tag.
-3. Run **Stage or publish Swift package** from `main` with the draft's tag and full commit SHA. Leave **Publish** unchecked to rehearse staging.
+2. Review the generated version, changelog, and migration notes. Wait for Swift validation on the PR. **Merging the release PR authorizes public publication.**
+3. Follow **Release Me** on `main`. When Release Please creates a draft, the same run stages its exact tag and target commit, publishes after staging succeeds, then verifies the public package. Ordinary pushes with no new draft skip publication. An outstanding draft blocks the next release proposal.
 
 Staging runs the Xcode 27 suite on the exact draft commit. It covers Debug and Release tests, demo model tests, the offline routing walkthrough, iOS cross-compilation, DocC, and documentation-comment coverage. The SwiftPM smoke test builds the single-import consumer pinned to the proposed version from a temporary Git repository and confirms the resolved commit.
 
@@ -16,7 +16,11 @@ GitHub runners need the Apple SDK to compile the adapter. All executable test fl
 
 The repository owner controls public visibility. Before making it public, review the source and history, PRs, and Actions logs that will become visible. The publish workflow requires the repository to be public.
 
-After a successful rehearsal, run the same workflow from `main` with the same tag and full SHA and select **Publish**. The workflow repeats the staging checks, rechecks the draft and remote tag, and publishes the draft. Publication creates the stable Git tag that Xcode and SwiftPM use. The verification job independently resolves and builds that version from the public GitHub URL and compares the resolved commit to the staged commit.
+The workflow rechecks the draft and remote tag, and publishes the draft. Publication creates the stable Git tag that Xcode and SwiftPM use. The verification job independently resolves and builds that version from the public GitHub URL and compares the resolved commit to the staged commit.
+
+## Recover a stalled release
+
+If a draft already exists, rerunning Release Me may skip publication. Run **Stage or publish Swift package** from `main` with the draft's tag and full target SHA. Leave **Publish** unchecked for a rehearsal or select it to stage, publish and verify. Both entry points run the same checks.
 
 If staging fails and the fix changes the source, merge the fix through the required checks on `main`. Confirm the release is still a draft and the version has no Git tag. Update the draft through the [GitHub Releases API](https://docs.github.com/en/rest/releases/releases#update-a-release). Send both the intended `tag_name` and the full fix commit SHA as `target_commitish`. GitHub can replace an omitted tag name with an `untagged-…` placeholder.
 

@@ -21,11 +21,16 @@ jobs:
       contents: write
       issues: write
       pull-requests: write
+    outputs:
+      created: ${{ steps.draft.outputs.release_created }}
+      tag: ${{ steps.draft.outputs.tag_name }}
+      source_sha: ${{ steps.draft.outputs.sha }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - name: Stage the merged release PR as a draft
+        id: draft
         uses: googleapis/release-please-action@5c625bfb5d1ff62eadeeb3772007f7f66fdcf071 # v4
         with:
           config-file: release-please-config.json
@@ -33,6 +38,7 @@ jobs:
           skip-github-pull-request: true
       - name: Check the previous release
         id: baseline
+        if: steps.draft.outputs.release_created != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/release.py can-propose
@@ -43,3 +49,14 @@ jobs:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
           skip-github-release: true
+
+  publish:
+    needs: prepare
+    if: needs.prepare.outputs.created == 'true'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/swift-package-release.yml
+    with:
+      tag: ${{ needs.prepare.outputs.tag }}
+      source_sha: ${{ needs.prepare.outputs.source_sha }}
+      publish: true

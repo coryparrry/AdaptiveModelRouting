@@ -190,3 +190,14 @@ The guides explain which preset weighs streaming snapshots, where to read a shar
 Independent review covered all 21 follow-up files from `f8cd149` to `35e21df`, including the four additional test fixtures. It found a stale count in the cost guide, now replaced by the capacity boundaries the tests exercise. All 13 validation stages passed, including 341 package tests per configuration, 25 demo tests, 39 script tests, the external consumer, the walkthrough, iOS builds and DocC. The unmodified 0.3.0 consumer and examples still type-check. The offline replay checked 131,072 decisions and 720 reply-length orderings. These synthetic checks do not measure performance on a user's device.
 
 [PR #13](https://github.com/coryparrry/AdaptiveModelRouting/pull/13) tracks the final hosted checks, versioned install, coverage and isolated fault results. The next release step is a maintainer decision on the reviewed changes. Live signed PCC, physical iPhone and network handoff checks remain separate from CI.
+
+## Release automation
+
+The v0.4.0 merge left a draft because publication required manual dispatch. In
+`.github/workflows/release-me.yml`, pass only a newly created draft's tag and
+target SHA to `swift-package-release.yml`. Keep `publish-swift-package.yml` for
+manual recovery. Both callers serialize releases and share staging, publication
+and public SwiftPM verification. A failed stage leaves a draft. A failed public
+verification can leave a live tag. Follow [release recovery](releasing.md).
+Run the Python suite including `scripts/tests/test_release_workflows.py`, lint
+all three workflows and inspect the first automatic release on GitHub.
